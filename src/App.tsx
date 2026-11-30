@@ -15,46 +15,64 @@ import { GuidedWorkflowStepper } from './components/common/GuidedWorkflowStepper
 import { FirstRunCoachTour } from './components/common/FirstRunCoachTour';
 import './styles/modern.css';
 
-// Code-split views and heavy overlays using React.lazy for fast initial load
-const GroupedSidebar = lazy(() => import('./components/layout/GroupedSidebar').then(m => ({ default: m.GroupedSidebar })));
-const ModernNavbar = lazy(() => import('./components/modern/ModernNavbar').then(m => ({ default: m.ModernNavbar })));
-const ModernSidebar = lazy(() => import('./components/modern/ModernSidebar').then(m => ({ default: m.ModernSidebar })));
-const ModernOnboardingChecklist = lazy(() => import('./components/modern/ModernOnboardingChecklist').then(m => ({ default: m.ModernOnboardingChecklist })));
-const ModernMobileBottomNav = lazy(() => import('./components/modern/ModernMobileBottomNav').then(m => ({ default: m.ModernMobileBottomNav })));
-const AnalyticsPacksView = lazy(() => import('./components/views/AnalyticsPacksView').then(m => ({ default: m.AnalyticsPacksView })));
-const LoginPage = lazy(() => import('./components/views/LoginPage').then(m => ({ default: m.LoginPage })));
-const PublicLandingView = lazy(() => import('./components/views/PublicLandingView').then(m => ({ default: m.PublicLandingView })));
-const DrillThroughModal = lazy(() => import('./components/common/DrillThroughModal').then(m => ({ default: m.DrillThroughModal })));
-const AuthModal = lazy(() => import('./components/common/AuthModal').then(m => ({ default: m.AuthModal })));
-const ExecutivePresentationDeck = lazy(() => import('./components/common/ExecutivePresentationDeck').then(m => ({ default: m.ExecutivePresentationDeck })));
-const ModernCommandPalette = lazy(() => import('./components/modern/ModernCommandPalette').then(m => ({ default: m.ModernCommandPalette })));
-const ModernWelcome = lazy(() => import('./components/modern/ModernWelcome').then(m => ({ default: m.ModernWelcome })));
-const LandingPage = lazy(() => import('./components/views/LandingPage').then(m => ({ default: m.LandingPage })));
-const ExecutiveDashboard = lazy(() => import('./components/views/ExecutiveDashboard').then(m => ({ default: m.ExecutiveDashboard })));
-const UploadIngestionView = lazy(() => import('./components/views/UploadIngestionView').then(m => ({ default: m.UploadIngestionView })));
-const LiveServerConnectorView = lazy(() => import('./components/views/LiveServerConnectorView').then(m => ({ default: m.LiveServerConnectorView })));
-const DataPreviewView = lazy(() => import('./components/views/DataPreviewView').then(m => ({ default: m.DataPreviewView })));
-const DataQualityView = lazy(() => import('./components/views/DataQualityView').then(m => ({ default: m.DataQualityView })));
-const DataCleaningLabView = lazy(() => import('./components/views/DataCleaningLabView').then(m => ({ default: m.DataCleaningLabView })));
-const DataModelingView = lazy(() => import('./components/views/DataModelingView').then(m => ({ default: m.DataModelingView })));
-const DataEngineeringSuite = lazy(() => import('./components/views/DataEngineeringSuite').then(m => ({ default: m.DataEngineeringSuite })));
-const ExcelAutomationView = lazy(() => import('./components/views/ExcelAutomationView').then(m => ({ default: m.ExcelAutomationView })));
-const AnalysisView = lazy(() => import('./components/views/AnalysisView').then(m => ({ default: m.AnalysisView })));
-const DAXLabView = lazy(() => import('./components/views/DAXLabView').then(m => ({ default: m.DAXLabView })));
-const SQLLabView = lazy(() => import('./components/views/SQLLabView').then(m => ({ default: m.SQLLabView })));
-const PythonLabView = lazy(() => import('./components/views/PythonLabView').then(m => ({ default: m.PythonLabView })));
-const DashboardBuilderView = lazy(() => import('./components/views/DashboardBuilderView').then(m => ({ default: m.DashboardBuilderView })));
-const AskDataAIView = lazy(() => import('./components/views/AskDataAIView').then(m => ({ default: m.AskDataAIView })));
-const ReportsView = lazy(() => import('./components/views/ReportsView').then(m => ({ default: m.ReportsView })));
-const DataDictionaryLineageView = lazy(() => import('./components/views/DataDictionaryLineageView').then(m => ({ default: m.DataDictionaryLineageView })));
-const ExportCenterView = lazy(() => import('./components/views/ExportCenterView').then(m => ({ default: m.ExportCenterView })));
-const HowToModifyView = lazy(() => import('./components/views/HowToModifyView').then(m => ({ default: m.HowToModifyView })));
-const HowToUseView = lazy(() => import('./components/views/HowToUseView').then(m => ({ default: m.HowToUseView })));
-const SettingsView = lazy(() => import('./components/views/SettingsView').then(m => ({ default: m.SettingsView })));
-const BlogView = lazy(() => import('./components/views/BlogView').then(m => ({ default: m.BlogView })));
-const PricingView = lazy(() => import('./components/views/PricingView').then(m => ({ default: m.PricingView })));
-const WorkspacesView = lazy(() => import('./components/views/WorkspacesView').then(m => ({ default: m.WorkspacesView })));
-const NotFoundView = lazy(() => import('./components/views/NotFoundView').then(m => ({ default: m.NotFoundView })));
+// Resilient lazy import helper that retries transient dynamic import failures (e.g. during dev server restarts)
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  factory: () => Promise<{ default: T }>,
+  retries = 3,
+  intervalMs = 400
+): React.LazyExoticComponent<T> {
+  return lazy(() => {
+    const attempt = (remaining: number): Promise<{ default: T }> =>
+      factory().catch((err) => {
+        if (remaining <= 0) throw err;
+        return new Promise<{ default: T }>((resolve) =>
+          setTimeout(() => resolve(attempt(remaining - 1)), intervalMs)
+        );
+      });
+    return attempt(retries);
+  });
+}
+
+// Code-split views and heavy overlays using lazyWithRetry for fast initial load and resilient module fetching
+const GroupedSidebar = lazyWithRetry(() => import('./components/layout/GroupedSidebar').then(m => ({ default: m.GroupedSidebar })));
+const ModernNavbar = lazyWithRetry(() => import('./components/modern/ModernNavbar').then(m => ({ default: m.ModernNavbar })));
+const ModernSidebar = lazyWithRetry(() => import('./components/modern/ModernSidebar').then(m => ({ default: m.ModernSidebar })));
+const ModernOnboardingChecklist = lazyWithRetry(() => import('./components/modern/ModernOnboardingChecklist').then(m => ({ default: m.ModernOnboardingChecklist })));
+const ModernMobileBottomNav = lazyWithRetry(() => import('./components/modern/ModernMobileBottomNav').then(m => ({ default: m.ModernMobileBottomNav })));
+const AnalyticsPacksView = lazyWithRetry(() => import('./components/views/AnalyticsPacksView').then(m => ({ default: m.AnalyticsPacksView })));
+const LoginPage = lazyWithRetry(() => import('./components/views/LoginPage').then(m => ({ default: m.LoginPage })));
+const PublicLandingView = lazyWithRetry(() => import('./components/views/PublicLandingView').then(m => ({ default: m.PublicLandingView })));
+const DrillThroughModal = lazyWithRetry(() => import('./components/common/DrillThroughModal').then(m => ({ default: m.DrillThroughModal })));
+const AuthModal = lazyWithRetry(() => import('./components/common/AuthModal').then(m => ({ default: m.AuthModal })));
+const ExecutivePresentationDeck = lazyWithRetry(() => import('./components/common/ExecutivePresentationDeck').then(m => ({ default: m.ExecutivePresentationDeck })));
+const ModernCommandPalette = lazyWithRetry(() => import('./components/modern/ModernCommandPalette').then(m => ({ default: m.ModernCommandPalette })));
+const ModernWelcome = lazyWithRetry(() => import('./components/modern/ModernWelcome').then(m => ({ default: m.ModernWelcome })));
+const LandingPage = lazyWithRetry(() => import('./components/views/LandingPage').then(m => ({ default: m.LandingPage })));
+const ExecutiveDashboard = lazyWithRetry(() => import('./components/views/ExecutiveDashboard').then(m => ({ default: m.ExecutiveDashboard })));
+const UploadIngestionView = lazyWithRetry(() => import('./components/views/UploadIngestionView').then(m => ({ default: m.UploadIngestionView })));
+const LiveServerConnectorView = lazyWithRetry(() => import('./components/views/LiveServerConnectorView').then(m => ({ default: m.LiveServerConnectorView })));
+const DataPreviewView = lazyWithRetry(() => import('./components/views/DataPreviewView').then(m => ({ default: m.DataPreviewView })));
+const DataQualityView = lazyWithRetry(() => import('./components/views/DataQualityView').then(m => ({ default: m.DataQualityView })));
+const DataCleaningLabView = lazyWithRetry(() => import('./components/views/DataCleaningLabView').then(m => ({ default: m.DataCleaningLabView })));
+const DataModelingView = lazyWithRetry(() => import('./components/views/DataModelingView').then(m => ({ default: m.DataModelingView })));
+const DataEngineeringSuite = lazyWithRetry(() => import('./components/views/DataEngineeringSuite').then(m => ({ default: m.DataEngineeringSuite })));
+const ExcelAutomationView = lazyWithRetry(() => import('./components/views/ExcelAutomationView').then(m => ({ default: m.ExcelAutomationView })));
+const AnalysisView = lazyWithRetry(() => import('./components/views/AnalysisView').then(m => ({ default: m.AnalysisView })));
+const DAXLabView = lazyWithRetry(() => import('./components/views/DAXLabView').then(m => ({ default: m.DAXLabView })));
+const SQLLabView = lazyWithRetry(() => import('./components/views/SQLLabView').then(m => ({ default: m.SQLLabView })));
+const PythonLabView = lazyWithRetry(() => import('./components/views/PythonLabView').then(m => ({ default: m.PythonLabView })));
+const DashboardBuilderView = lazyWithRetry(() => import('./components/views/DashboardBuilderView').then(m => ({ default: m.DashboardBuilderView })));
+const AskDataAIView = lazyWithRetry(() => import('./components/views/AskDataAIView').then(m => ({ default: m.AskDataAIView })));
+const ReportsView = lazyWithRetry(() => import('./components/views/ReportsView').then(m => ({ default: m.ReportsView })));
+const DataDictionaryLineageView = lazyWithRetry(() => import('./components/views/DataDictionaryLineageView').then(m => ({ default: m.DataDictionaryLineageView })));
+const ExportCenterView = lazyWithRetry(() => import('./components/views/ExportCenterView').then(m => ({ default: m.ExportCenterView })));
+const HowToModifyView = lazyWithRetry(() => import('./components/views/HowToModifyView').then(m => ({ default: m.HowToModifyView })));
+const HowToUseView = lazyWithRetry(() => import('./components/views/HowToUseView').then(m => ({ default: m.HowToUseView })));
+const SettingsView = lazyWithRetry(() => import('./components/views/SettingsView').then(m => ({ default: m.SettingsView })));
+const BlogView = lazyWithRetry(() => import('./components/views/BlogView').then(m => ({ default: m.BlogView })));
+const PricingView = lazyWithRetry(() => import('./components/views/PricingView').then(m => ({ default: m.PricingView })));
+const WorkspacesView = lazyWithRetry(() => import('./components/views/WorkspacesView').then(m => ({ default: m.WorkspacesView })));
+const NotFoundView = lazyWithRetry(() => import('./components/views/NotFoundView').then(m => ({ default: m.NotFoundView })));
 
 const SuspenseLoader: React.FC = () => (
   <div className="h-64 flex flex-col items-center justify-center gap-3 text-muted">

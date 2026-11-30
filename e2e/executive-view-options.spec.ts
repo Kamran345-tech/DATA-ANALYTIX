@@ -121,6 +121,34 @@ test.describe('Executive Dashboard View Options Drawer, Single Floating Layer & 
           await expect(avgDealSource).not.toHaveText('Col: GrossRevenue');
         }
 
+        // Verify KPI source lines wrap cleanly without horizontal truncation at 1440, 1280, 1024, and 375
+        const sourceCheck = await page.evaluate(() => {
+          const sources = Array.from(
+            document.querySelectorAll<HTMLElement>('[data-testid^="exec-kpi-source-"]')
+          );
+          const truncatedSources = sources
+            .filter((el) => el.scrollWidth > el.clientWidth + 2)
+            .map((el) => el.textContent);
+          const missingTooltips = sources.filter(
+            (el) => !(el.getAttribute('title') || '').trim()
+          ).length;
+          return { count: sources.length, truncatedSources, missingTooltips };
+        });
+        expect(sourceCheck.count).toBeGreaterThanOrEqual(4);
+        expect(
+          sourceCheck.truncatedSources,
+          `Truncated KPI source lines at ${vp.label} (${theme})`
+        ).toEqual([]);
+        expect(sourceCheck.missingTooltips).toBe(0);
+
+        // Verify humanized sentence-case chart titles with raw column names in tooltip
+        const heroTitle = page.getByTestId('exec-hero-trend-title');
+        await expect(heroTitle).toHaveText('Gross revenue trend');
+        await expect(heroTitle).toHaveAttribute('title', /Raw column:\s*GrossRevenue/);
+        const rankingTitle = page.getByTestId('exec-ranking-title');
+        await expect(rankingTitle).toHaveText('Top customers by gross revenue');
+        await expect(rankingTitle).toHaveAttribute('title', /CustomerName.*GrossRevenue/);
+
         // Verify KPI tooltip opens only from info icon and includes "See details" and "Edit name or formula"
         const firstInfoBtn = page.locator('[data-testid^="exec-kpi-info-"]').first();
         await firstInfoBtn.focus();
@@ -129,12 +157,17 @@ test.describe('Executive Dashboard View Options Drawer, Single Floating Layer & 
         await expect(tooltip).toContainText('See details');
         await expect(tooltip).toContainText('Edit name or formula');
 
+        // Verify "View options" button is discoverable by accessible role+name AND visible label at all viewports (including 375 mobile)
+        const triggerByRole = page.getByRole('button', { name: 'View options' });
+        await expect(triggerByRole).toBeVisible();
+        await expect(triggerByRole).toContainText('View options');
+
         // Open View options drawer while tooltip is visible -> tooltip must close immediately ((c) only one of drawer/tooltip is visible)
-        const trigger = page.getByTestId('exec-view-options-trigger');
-        await trigger.click();
+        await triggerByRole.click();
 
         const drawer = page.getByTestId('exec-view-options-popover');
         await expect(drawer).toBeVisible();
+        await expect(page.getByTestId('exec-view-options-scrim')).toBeVisible();
         await expect(tooltip).toHaveCount(0);
 
         // Verify 3 plain sentence-case sections ("Layout", "Colours", "Presenting") and neutral palette names (no "Power BI")
@@ -143,6 +176,20 @@ test.describe('Executive Dashboard View Options Drawer, Single Floating Layer & 
         await expect(drawer).toContainText('Presenting');
         await expect(drawer).toContainText('Classic blue');
         await expect(drawer).not.toContainText('Power BI');
+
+        // Verify Layout option descriptions wrap to two lines without horizontal truncation
+        const truncatedDescriptions = await drawer.evaluate((drawerEl) => {
+          const descEls = Array.from(
+            drawerEl.querySelectorAll<HTMLElement>('[data-testid^="exec-perspective-option-"] div.text-\\[11px\\]')
+          );
+          return descEls
+            .filter((el) => el.scrollWidth > el.clientWidth + 2)
+            .map((el) => el.textContent);
+        });
+        expect(
+          truncatedDescriptions,
+          `Truncated layout descriptions at ${vp.label} (${theme})`
+        ).toEqual([]);
 
         // (a) Assert drawer computed background alpha >= 0.97
         const bgAlpha = await drawer.evaluate((el) => {

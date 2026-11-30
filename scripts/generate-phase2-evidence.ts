@@ -490,10 +490,14 @@ async function renderContactSheetFromPptxZip(
     const relsPath = `ppt/slides/_rels/slide${slideNum}.xml.rels`;
     const relsXml = zip.file(relsPath) ? await zip.file(relsPath)!.async('string') : '';
 
-    // Map rId -> ppt/charts/chartN.xml
+    // Map rId -> ppt/charts/chartN.xml (handles Id before Target or Target before Id)
     const rIdToChart: Record<string, string> = {};
-    for (const m of relsXml.matchAll(/Id="(rId\d+)"[^>]*Target="\.\.\/charts\/(chart\d+\.xml)"/g)) {
-      rIdToChart[m[1]] = `ppt/charts/${m[2]}`;
+    for (const relTag of relsXml.match(/<Relationship\b[^>]*>/g) || []) {
+      const idM = relTag.match(/\bId="(rId\d+)"/);
+      const targetM = relTag.match(/\bTarget="(?:\.\.\/)?charts\/(chart\d+\.xml)"/);
+      if (idM && targetM) {
+        rIdToChart[idM[1]] = `ppt/charts/${targetM[1]}`;
+      }
     }
 
     const bgMatch = xml.match(/<p:bg>[\s\S]*?<a:srgbClr\s+val="([0-9A-Fa-f]{6})"/);

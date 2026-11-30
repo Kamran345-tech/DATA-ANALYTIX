@@ -58,6 +58,7 @@ import {
   buildDashboard,
   buildReport,
   buildPackTemplateCsv,
+  humanizeColumnLabel,
   simulateWhatIf,
   analyzeTimeSeries,
   computePareto,
@@ -1946,11 +1947,17 @@ export const AnalyticsPacksView: React.FC = () => {
                 >
                   <div className="flex items-start justify-between gap-2 border-b border-subtle pb-3">
                     <div className="min-w-0 space-y-0.5">
-                      <h3 className="font-heading text-sm sm:text-base font-bold text-primary truncate" title={chart.title}>
+                      <h3
+                        className="font-heading text-sm sm:text-base font-bold text-primary truncate"
+                        title={`${chart.title} (raw columns: ${valField} by ${catField})`}
+                      >
                         {chart.title}
                       </h3>
-                      <p className="text-xs text-secondary truncate" title={chart.subtitle}>
-                        {chart.subtitle || `${valField} by ${catField} (${agg.toUpperCase()})`}
+                      <p
+                        className="text-xs text-secondary truncate"
+                        title={chart.subtitle ? `${chart.subtitle} (raw columns: ${valField} by ${catField})` : `Raw columns: ${valField} by ${catField}`}
+                      >
+                        {chart.subtitle || `${humanizeColumnLabel(valField, 'sentence')} by ${humanizeColumnLabel(catField, 'lower')} (${agg.toUpperCase()})`}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">

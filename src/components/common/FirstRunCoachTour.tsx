@@ -90,10 +90,10 @@ export const FirstRunCoachTour: React.FC = () => {
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
   const [desktopPos, setDesktopPos] = useState<DesktopPlacement>({
-    left: 8,
-    top: 660,
-    dockedInSidebarFooter: true,
-    pointerSide: 'top',
+    left: 304,
+    top: 560,
+    dockedInSidebarFooter: false,
+    pointerSide: 'left',
   });
 
   useEffect(() => {
@@ -154,9 +154,18 @@ export const FirstRunCoachTour: React.FC = () => {
     const targetRect = visibleTarget?.getBoundingClientRect();
 
     const forbiddenRects: { left: number; top: number; right: number; bottom: number }[] = [];
+    const firstHeaderSection = document.querySelector(
+      '#main-content section.glass-panel-luminous'
+    );
+    if (firstHeaderSection) {
+      const r = firstHeaderSection.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        forbiddenRects.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+      }
+    }
     document
       .querySelectorAll(
-        '#main-content section.glass-panel-luminous, [data-testid^="page-header-"], [data-testid="vip-recognition-banner"], [data-testid="vip-control-bar"]'
+        '[data-testid^="page-header-"], [data-testid="vip-recognition-banner"], [data-testid="vip-control-bar"]'
       )
       .forEach((el) => {
         const r = el.getBoundingClientRect();
@@ -166,33 +175,36 @@ export const FirstRunCoachTour: React.FC = () => {
       });
     document
       .querySelectorAll(
-        '[data-testid^="exec-kpi-label-"], [data-testid^="exec-kpi-value-"], [data-testid^="exec-kpi-card-"], [data-testid^="pack-kpi-card-"], [data-testid^="vip-kpi-card-"], [data-testid="vip-hero-kpi-band"]'
+        '[data-testid^="exec-kpi-card-"], [data-testid^="exec-kpi-label-"], [data-testid^="exec-kpi-value-"], [data-testid^="pack-kpi-card-"], [data-testid^="vip-kpi-card-"], [data-testid="vip-hero-kpi-band"]'
       )
       .forEach((el) => {
         const card =
-          el.closest('.depth-card, .glass-card, [data-testid^="pack-kpi-card-"], [data-testid^="vip-kpi-card-"]') || el;
+          el.closest(
+            '[data-testid^="exec-kpi-card-"], .card-3d, .depth-card, .glass-card, [data-testid^="pack-kpi-card-"], [data-testid^="vip-kpi-card-"]'
+          ) || el;
         const r = card.getBoundingClientRect();
         if (r.width > 0 && r.height > 0) {
           forbiddenRects.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
         }
       });
 
+    const desktopFloorTop = vh >= 760 ? 540 : 64;
     const minSafeTopBelowKpis =
       forbiddenRects.length > 0
-        ? Math.max(...forbiddenRects.map((f) => Math.round(f.bottom + 12)))
-        : 64;
+        ? Math.max(desktopFloorTop, ...forbiddenRects.map((f) => Math.round(f.bottom + 14)))
+        : Math.max(desktopFloorTop, vh - CARD_H - 24);
 
-    // Candidate 1: Directly beside target (right of sidebar), vertically aligned or below KPI row if needed
+    // Candidate 1: Directly beside target (right of sidebar), below the KPI card row so it never intersects header or KPI cards
     if (targetRect && targetRect.width > 0) {
       const isSidebarTarget = targetRect.left < 260;
       const candidateLeft = isSidebarTarget
         ? Math.max(268, Math.round(targetRect.right + 12))
         : Math.max(268, Math.min(vw - CARD_W - 16, Math.round(targetRect.right - CARD_W)));
 
-      // Try aligning directly to targetRect.top first
+      // Place sidebar targets below the KPI card band so the header and first KPI card row remain 100% uncovered
       let candidateTop = isSidebarTarget
-        ? Math.max(64, Math.min(vh - CARD_H - 16, Math.round(targetRect.top)))
-        : Math.max(64, Math.min(vh - CARD_H - 16, Math.round(targetRect.bottom + 10)));
+        ? Math.max(minSafeTopBelowKpis, Math.min(vh - CARD_H - 16, Math.round(targetRect.top)))
+        : Math.max(minSafeTopBelowKpis, Math.min(vh - CARD_H - 16, Math.round(targetRect.bottom + 10)));
 
       let candidateBox = {
         left: candidateLeft,
@@ -201,11 +213,9 @@ export const FirstRunCoachTour: React.FC = () => {
         bottom: candidateTop + CARD_H,
       };
 
-      let hitsForbidden = forbiddenRects.some((f) => rectsIntersect(candidateBox, f, 4));
+      let hitsForbidden = forbiddenRects.some((f) => rectsIntersect(candidateBox, f, 6));
       let hitsTarget = rectsIntersect(candidateBox, targetRect, 2);
 
-      // If direct vertical alignment intersects header or KPI cards, shift down right below the KPI row
-      // while staying strictly beside the sidebar (never covering the sidebar items!)
       if ((hitsForbidden || hitsTarget) && minSafeTopBelowKpis + CARD_H <= vh - 8) {
         candidateTop = Math.max(64, Math.min(vh - CARD_H - 12, minSafeTopBelowKpis));
         candidateBox = {
@@ -214,7 +224,7 @@ export const FirstRunCoachTour: React.FC = () => {
           right: candidateLeft + CARD_W,
           bottom: candidateTop + CARD_H,
         };
-        hitsForbidden = forbiddenRects.some((f) => rectsIntersect(candidateBox, f, 4));
+        hitsForbidden = forbiddenRects.some((f) => rectsIntersect(candidateBox, f, 6));
         hitsTarget = rectsIntersect(candidateBox, targetRect, 2);
       }
 

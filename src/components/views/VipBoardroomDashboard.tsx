@@ -48,6 +48,8 @@ import {
   resolveRealKpiTarget,
   evaluateUnifiedKpiStatus,
   formatKpiMetric,
+  humanizeColumnLabel,
+  formatTrendChartTitle,
 } from '../../analytics';
 import {
   ChartStudioVisualType,
@@ -1741,7 +1743,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
             categoryCol={categoryCol}
             metricCol={primaryMetricCol}
             secondaryMetricCol={secondaryMetricCol}
-            title={`${activePack.name}: ${primaryMetricCol} by ${categoryCol}`}
+            title={`${activePack.name}: ${humanizeColumnLabel(primaryMetricCol, 'sentence')} by ${humanizeColumnLabel(categoryCol, 'lower')}`}
             height={360}
             visualCalc={visualCalc}
             selectedCategory={crossFilterCategory}
@@ -1769,7 +1771,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
                 setSelectedKpiId(computedKpis[0].id);
               }
             }}
-            title={`${primaryMetricCol} Target Gauge`}
+            title={`${humanizeColumnLabel(primaryMetricCol, 'sentence')} target gauge`}
             height={160}
           />
 
@@ -1780,10 +1782,10 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
           >
             <div className="flex items-center justify-between gap-2">
               <h3
-                title={`Top 5 ${categoryCol} Leaders`}
+                title={`Top 5 ${humanizeColumnLabel(categoryCol, 'lower')} leaders (raw column: ${categoryCol})`}
                 className="text-sm font-semibold text-[var(--text-primary)] break-words"
               >
-                Top 5 {categoryCol} Leaders
+                Top 5 {humanizeColumnLabel(categoryCol, 'lower')} leaders
               </h3>
               <span
                 title="Click any row to filter the board"
@@ -1854,7 +1856,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
             categoryCol={dateCol}
             metricCol={primaryMetricCol}
             secondaryMetricCol={secondaryMetricCol}
-            title={`${primaryMetricCol} Trajectory + 3-Period Forecast Band`}
+            title={`${formatTrendChartTitle(primaryMetricCol)} + 3-period forecast band`}
             height={280}
             analyticsPane={{
               showAverage: true,
@@ -1872,7 +1874,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
             categoryCol={categoryCol}
             metricCol={primaryMetricCol}
             secondaryMetricCol={secondaryMetricCol}
-            title={`${activePack.name} — ${activeLayout.secondaryVisual.replace('_', ' ').toUpperCase()}`}
+            title={`${activePack.name} — ${humanizeColumnLabel(activeLayout.secondaryVisual, 'sentence')}`}
             height={280}
             selectedCategory={crossFilterCategory}
             onCategorySelect={(cat) =>
@@ -1902,7 +1904,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
                 categoryCol={geoData.locationCol}
                 metricCol={primaryMetricCol}
                 geoScope={geoScope}
-                title={`${activePack.name} Geography Breakdown (${primaryMetricCol})`}
+                title={`${activePack.name} geography breakdown (${humanizeColumnLabel(primaryMetricCol, 'lower')})`}
                 height={320}
                 selectedCategory={crossFilterCategory}
                 onCategorySelect={(regionName) =>
@@ -1918,7 +1920,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
               rows={filteredRows}
               categoryCol={categoryCol}
               metricCol={primaryMetricCol}
-              title={`Key Influencers Driving ${primaryMetricCol}`}
+              title={`Key influencers driving ${humanizeColumnLabel(primaryMetricCol, 'lower')}`}
               height={320}
             />
           </div>

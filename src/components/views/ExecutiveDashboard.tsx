@@ -59,7 +59,13 @@ import { Tooltip, notifyFloatingLayerOpened } from '../common/Tooltip';
 import { DownloadMenu } from '../common/DownloadMenu';
 import { PagePurposeBar } from '../common/PagePurposeBar';
 import { buildSopFileName } from '../../config/designTokens';
-import { evaluateKpiDelta, resolveKpiSourceDisplay } from '../../analytics/engine';
+import {
+  evaluateKpiDelta,
+  resolveKpiSourceDisplay,
+  humanizeColumnLabel,
+  formatTrendChartTitle,
+  formatActualSeriesLabel,
+} from '../../analytics/engine';
 import { 
   TimeSeriesAreaChart, 
   Pareto8020Chart, 
@@ -1003,12 +1009,10 @@ export const ExecutiveDashboard: React.FC = () => {
                       setIsMoreActionsOpen(false);
                     }}
                     className="min-h-[32px] sm:min-h-[36px] px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-input hover:bg-elevated border border-subtle text-xs font-semibold text-primary inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-accent"
-                    title="Customize layout, colours, and presentation"
+                    title="View options"
                   >
                     <Sliders className="w-3.5 h-3.5 text-accent shrink-0" />
-                    <span>
-                      View<span className="hidden sm:inline"> options</span>
-                    </span>
+                    <span>View options</span>
                   </button>
                 </div>
 
@@ -1433,10 +1437,11 @@ export const ExecutiveDashboard: React.FC = () => {
                             : 'bg-input hover:bg-elevated text-primary border-subtle'
                         }`}
                       >
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <div className="font-semibold">{p.label}</div>
                           <div
-                            className={`text-xs truncate ${
+                            title={p.desc}
+                            className={`text-xs whitespace-normal line-clamp-2 leading-snug ${
                               isSelected ? 'text-on-accent' : 'text-secondary'
                             }`}
                           >
@@ -1521,9 +1526,12 @@ export const ExecutiveDashboard: React.FC = () => {
                   }}
                   className="w-full px-3 py-2.5 rounded-lg text-left text-xs border border-subtle bg-input hover:bg-elevated text-primary cursor-pointer flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-accent"
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <div className="font-semibold">Wallboard presentation</div>
-                    <div className="text-xs text-secondary truncate">
+                    <div
+                      title="Open fullscreen view for boardroom displays"
+                      className="text-xs text-secondary whitespace-normal line-clamp-2 leading-snug"
+                    >
                       Open fullscreen view for boardroom displays
                     </div>
                   </div>
@@ -1761,7 +1769,7 @@ export const ExecutiveDashboard: React.FC = () => {
                 </div>
 
                 {/* Full-width KPI Value + Delta + Real Time-Series Sparkline */}
-                <div className="my-2 flex flex-col gap-1.5 min-w-0 w-full">
+                <div className="my-1 sm:my-2 flex flex-col gap-1 sm:gap-1.5 min-w-0 w-full">
                   <div className="flex flex-col min-w-0 w-full">
                     <div className="flex items-baseline gap-1.5 flex-wrap w-full min-w-0">
                       <span
@@ -1860,19 +1868,21 @@ export const ExecutiveDashboard: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="pt-1.5 border-t border-subtle flex flex-row sm:flex-col items-center sm:items-start justify-between sm:justify-start gap-1 text-xs font-mono text-secondary min-w-0">
+                <div className="pt-1 sm:pt-1.5 border-t border-subtle flex flex-col items-start justify-start gap-1 text-xs font-mono text-secondary min-w-0 w-full">
                   <span
                     data-testid={`exec-kpi-source-${kpi.id}`}
-                    className="min-w-0 max-w-full truncate leading-snug"
-                    title={`Formula: ${kpi.calculation || kpi.definition}`}
+                    className="min-w-0 w-full whitespace-normal [overflow-wrap:anywhere] line-clamp-2 leading-tight sm:leading-snug"
+                    title={`Columns: ${
+                      sourceCols.length > 0 ? sourceCols.join(', ') : 'All records'
+                    } — Formula: ${kpi.calculation || kpi.definition}`}
                   >
                     {sourceCardLabel}
                   </span>
                   <span
-                    className="text-secondary group-hover:text-primary inline-flex items-center gap-1 font-sans font-medium shrink-0 cursor-pointer"
+                    className="hidden sm:inline-flex text-secondary group-hover:text-primary items-center gap-1 font-sans font-medium shrink-0 cursor-pointer"
                     title="See details"
                   >
-                    <span className="hidden sm:inline">See details</span>
+                    <span>See details</span>
                     <ExternalLink className="w-3 h-3 shrink-0" />
                   </span>
                 </div>
@@ -1910,14 +1920,25 @@ export const ExecutiveDashboard: React.FC = () => {
                         <div>
                           <h3
                             data-testid="exec-hero-trend-title"
+                            title={
+                              selectedTrendMetric
+                                ? `Raw column: ${selectedTrendMetric}`
+                                : 'Performance trend'
+                            }
                             className="font-headline-sm text-headline-sm text-primary font-bold tracking-tight"
                           >
-                            {selectedTrendMetric
-                              ? `${selectedTrendMetric.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ')} Trend`
-                              : 'Performance Trend'}
+                            {formatTrendChartTitle(selectedTrendMetric)}
                           </h3>
-                          <p className="text-[11px] font-mono text-secondary">
-                            {trendGranularity === 'auto' ? 'Auto-Aggregated Trajectory' : trendGranularity === 'monthly' ? 'Monthly Calendar Rollup' : trendGranularity === 'smooth' ? 'Gaussian Trendline' : trendGranularity === 'weekly' ? 'Weekly Interval Rollup' : 'Raw Granular Telemetry'}
+                          <p className="text-[11px] font-sans text-secondary">
+                            {trendGranularity === 'auto'
+                              ? 'Auto-aggregated trajectory'
+                              : trendGranularity === 'monthly'
+                              ? 'Monthly calendar rollup'
+                              : trendGranularity === 'smooth'
+                              ? 'Gaussian trendline'
+                              : trendGranularity === 'weekly'
+                              ? 'Weekly interval rollup'
+                              : 'Raw granular telemetry'}
                           </p>
                         </div>
                       </div>
@@ -1996,11 +2017,17 @@ export const ExecutiveDashboard: React.FC = () => {
                     <select
                       value={selectedTrendMetric}
                       onChange={(e) => setSelectedTrendMetric(e.target.value)}
-                      className="glass-input h-7 px-2 text-xs font-mono rounded-lg border border-subtle bg-elevated text-primary focus:outline-none cursor-pointer"
-                      title="Select metric column"
+                      className="glass-input h-7 px-2 text-xs font-sans rounded-lg border border-subtle bg-elevated text-primary focus:outline-none cursor-pointer"
+                      title={
+                        selectedTrendMetric
+                          ? `Metric column: ${selectedTrendMetric}`
+                          : 'Select metric column'
+                      }
                     >
-                      {numericCols.map(c => (
-                        <option key={c.name} value={c.name}>{c.name}</option>
+                      {numericCols.map((c) => (
+                        <option key={c.name} value={c.name} title={`Raw column: ${c.name}`}>
+                          {humanizeColumnLabel(c.name, 'sentence')}
+                        </option>
                       ))}
                     </select>
                   </div>
@@ -2186,16 +2213,23 @@ export const ExecutiveDashboard: React.FC = () => {
                   return (
                     <>
                       {/* Micro-Legend & Scrubbing Prompt */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 px-1 my-2.5 text-[11px] font-mono">
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-1 my-2.5 text-xs font-sans">
                         <div className="flex flex-wrap items-center gap-3">
-                          <span className="flex items-center gap-1.5 font-semibold text-accent">
+                          <span
+                            className="flex items-center gap-1.5 font-semibold text-accent"
+                            title={
+                              selectedTrendMetric
+                                ? `Raw column: ${selectedTrendMetric}`
+                                : 'Actual series'
+                            }
+                          >
                             <span className="w-3.5 h-1 rounded-full bg-accent" />
-                            <span>Actual ({selectedTrendMetric})</span>
+                            <span>{formatActualSeriesLabel(selectedTrendMetric)}</span>
                           </span>
                           {trendChartType === 'area' && (
                             <span className="flex items-center gap-1.5 text-status-success">
                               <span className="w-3.5 h-0.5 border-t-2 border-dashed border-status-success" />
-                              <span>3-Period SMA</span>
+                              <span>3-period moving average</span>
                             </span>
                           )}
                           <span className="flex items-center gap-1.5 text-secondary">
@@ -2421,24 +2455,31 @@ export const ExecutiveDashboard: React.FC = () => {
                         className="grid grid-cols-3 gap-3 mt-4 pt-3 border-t border-subtle"
                       >
                         <div className="p-3 rounded-xl border border-subtle bg-elevated/60 flex flex-col justify-between">
-                          <span className="text-[10px] font-mono uppercase tracking-wider font-semibold text-secondary">
-                            Total ({selectedTrendMetric})
+                          <span
+                            className="text-xs font-sans font-medium text-secondary"
+                            title={
+                              selectedTrendMetric
+                                ? `Raw column: ${selectedTrendMetric}`
+                                : 'Total'
+                            }
+                          >
+                            Total ({humanizeColumnLabel(selectedTrendMetric, 'lower')})
                           </span>
                           <span className="font-mono text-sm sm:text-base font-extrabold text-primary mt-0.5 tabular-nums">
                             {formatNum(totalVal)}
                           </span>
                         </div>
                         <div className="p-3 rounded-xl border border-subtle bg-elevated/60 flex flex-col justify-between">
-                          <span className="text-[10px] font-mono uppercase tracking-wider font-semibold text-secondary">
-                            Period Average
+                          <span className="text-xs font-sans font-medium text-secondary">
+                            Period average
                           </span>
                           <span className="font-mono text-sm sm:text-base font-extrabold text-primary mt-0.5 tabular-nums">
                             {formatNum(meanVal)}
                           </span>
                         </div>
                         <div className="p-3 rounded-xl border border-subtle bg-elevated/60 flex flex-col justify-between">
-                          <span className="text-[10px] font-mono uppercase tracking-wider font-semibold text-secondary">
-                            Best Period ({activePoints[peakIdx]?.period || 'Peak'})
+                          <span className="text-xs font-sans font-medium text-secondary">
+                            Best period ({activePoints[peakIdx]?.period || 'Peak'})
                           </span>
                           <span className="font-mono text-sm sm:text-base font-extrabold text-accent mt-0.5 tabular-nums">
                             {formatNum(values[peakIdx])}
@@ -2476,15 +2517,10 @@ export const ExecutiveDashboard: React.FC = () => {
                 return spaced.endsWith('s') ? spaced : `${spaced}s`;
               };
               const humanizeMetricLabel = (col: string): string => {
-                const spaced = col
-                  .replace(/([a-z])([A-Z])/g, '$1 $2')
-                  .replace(/[_-]+/g, ' ')
-                  .replace(/\s+/g, ' ')
-                  .trim();
-                return spaced || 'Volume';
+                return humanizeColumnLabel(col, 'sentence');
               };
               const humanDimPlural = humanizeDimensionPlural(rawDim);
-              const humanMetric = humanizeMetricLabel(rawMet);
+              const humanMetric = humanizeColumnLabel(rawMet, 'lower');
               const humanRankingTitle = `Top ${humanDimPlural} by ${humanMetric}`;
 
               return (
@@ -2514,7 +2550,7 @@ export const ExecutiveDashboard: React.FC = () => {
                               >
                                 {humanRankingTitle}
                               </h3>
-                              <p className="text-[11px] font-mono text-secondary">
+                              <p className="text-[11px] font-sans text-secondary">
                                 Top 5 ranked breakdown
                               </p>
                             </div>
@@ -2533,7 +2569,7 @@ export const ExecutiveDashboard: React.FC = () => {
                       </div>
 
                       <div className="flex items-center justify-between gap-2 min-w-0 w-full">
-                        <span className="text-[10px] font-mono uppercase tracking-wider text-muted font-semibold shrink-0">
+                        <span className="text-xs font-sans font-medium text-secondary shrink-0">
                           Dimension
                         </span>
                         <select
@@ -2541,7 +2577,7 @@ export const ExecutiveDashboard: React.FC = () => {
                           onChange={(e) => setSelectedDimension(e.target.value)}
                           aria-label="Ranking dimension"
                           title={`Dimension column: ${rawDim}`}
-                          className="glass-input h-7 px-2 text-[11px] font-mono rounded-lg border border-subtle bg-card text-primary focus:outline-none cursor-pointer min-w-0 flex-1 max-w-[220px] min-[1100px]:max-w-[175px]"
+                          className="glass-input h-7 px-2 text-xs font-sans rounded-lg border border-subtle bg-card text-primary focus:outline-none cursor-pointer min-w-0 flex-1 max-w-[220px] min-[1100px]:max-w-[175px]"
                         >
                           {stringCols.map((c) => (
                             <option key={c.name} value={c.name} title={c.name}>

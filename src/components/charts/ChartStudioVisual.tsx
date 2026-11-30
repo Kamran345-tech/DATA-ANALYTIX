@@ -25,7 +25,7 @@ import {
   computeKeyInfluencers,
   generateSmartNarrative,
 } from '../../engine/chartStudioEngine';
-import { evaluateUnifiedKpiStatus } from '../../analytics/engine';
+import { evaluateUnifiedKpiStatus, humanizeColumnLabel } from '../../analytics/engine';
 import { GeoScopeId } from './geo/geoDataLazy';
 
 const LazyOfflineGeoMap = React.lazy(() => import('./geo/OfflineGeoMap'));
@@ -403,7 +403,7 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
           metricColumn={metricCol}
           initialScope={geoScope}
           initialMode={mapMode}
-          title={title || `${metricCol} by ${categoryCol}`}
+          title={title || `${humanizeColumnLabel(metricCol, 'sentence')} by ${humanizeColumnLabel(categoryCol, 'lower')}`}
           subtitle={subtitle}
           height={height}
           selectedRegionName={selectedCategory}
@@ -434,9 +434,9 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
               <Sparkles className="w-4 h-4 text-[var(--accent)] shrink-0" />
               <h3
                 className="text-sm font-semibold text-[var(--text-primary)] truncate"
-                title={title || `Key Influencers Driving ${metricCol}`}
+                title={`${title || `Key influencers driving ${humanizeColumnLabel(metricCol, 'lower')}`} (raw columns: ${metricCol}, ${categoryCol})`}
               >
-                {title || `Key Influencers Driving ${metricCol}`}
+                {title || `Key influencers driving ${humanizeColumnLabel(metricCol, 'lower')}`}
               </h3>
             </div>
             <p className="text-xs text-[var(--text-secondary)]">
@@ -847,7 +847,7 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
       ...steps.map((s) => Math.max(Math.abs(s.runningTotal), Math.abs(s.delta))),
       1
     );
-    const waterfallTitle = title || `Waterfall Bridge: ${metricCol} by ${categoryCol}`;
+    const waterfallTitle = title || `Waterfall bridge: ${humanizeColumnLabel(metricCol, 'lower')} by ${humanizeColumnLabel(categoryCol, 'lower')}`;
     const sortedByVal = [...chartData].sort((a, b) => b.displayValue - a.displayValue);
     const topDriver = sortedByVal[0];
     const bottomDriver = sortedByVal[sortedByVal.length - 1] || topDriver;
@@ -862,7 +862,7 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
           <div>
             <h3
               className="text-sm font-semibold text-[var(--text-primary)]"
-              title={waterfallTitle}
+              title={`${waterfallTitle} (raw columns: ${metricCol} by ${categoryCol})`}
             >
               {waterfallTitle}
             </h3>
@@ -1246,7 +1246,7 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
     const packBenchmarkTooltip = isPackBenchmark
       ? `Default benchmark for the ${packName || 'Financial & FP&A'} template. Set your own target to replace it.`
       : undefined;
-    const gaugeTitle = title || `${metricCol} Target Attainment`;
+    const gaugeTitle = title || `${humanizeColumnLabel(metricCol, 'sentence')} target attainment`;
 
     return (
       <div
@@ -1258,7 +1258,7 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
             <Target className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
             <h3
               className="text-sm font-semibold text-[var(--text-primary)] leading-snug break-words"
-              title={gaugeTitle}
+              title={`${gaugeTitle} (raw column: ${metricCol})`}
             >
               {gaugeTitle}
             </h3>
@@ -1585,7 +1585,10 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
   const padB = 42;
   const plotW = svgW - padL - padR;
   const plotH = svgH - padT - padB;
-  const chartTitleText = title || `${calcResult.label} by ${categoryCol}`;
+  const chartTitleText =
+    title ||
+    `${activeCalc === 'none' ? humanizeColumnLabel(metricCol, 'sentence') : calcResult.label} by ${humanizeColumnLabel(categoryCol, 'lower')}`;
+  const chartTitleTooltip = `${chartTitleText} (raw columns: ${metricCol} by ${categoryCol})`;
 
   const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -1613,7 +1616,7 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
         <div className="min-w-0">
           <h3
             className="text-sm font-semibold text-[var(--text-primary)] break-words"
-            title={chartTitleText}
+            title={chartTitleTooltip}
           >
             {chartTitleText}
           </h3>

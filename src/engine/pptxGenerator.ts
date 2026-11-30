@@ -13,6 +13,7 @@ import {
   validateChartTitleAndSeries,
   inferMeasureType,
   MeasureType,
+  humanizeColumnLabel,
 } from '../analytics';
 import { parseRobustNumber } from './dataParser';
 import {
@@ -759,7 +760,7 @@ export function buildPresentationSlides(
 
       // Build all mapped series so "vs" / "and" charts plot >= 2 series (Part A5)
       const builtSeries = allYCols.map((yc) => ({
-        name: yc,
+        name: humanizeColumnLabel(yc, 'sentence'),
         labels: orderedItems.map((item) =>
           pptxChartType === 'doughnut'
             ? `${item.category} (${formatCompactMetric(item.seriesVals[yc] ?? item.value)})`
@@ -773,10 +774,12 @@ export function buildPresentationSlides(
 
       const validatedTitleObj = validateChartTitleAndSeries(
         c.title,
-        builtSeries.map((s) => s.name),
+        allYCols,
         catField
       );
       const resolvedChartTitle = validatedTitleObj.title;
+      const humanValField = humanizeColumnLabel(valField, 'lower');
+      const humanCatField = humanizeColumnLabel(catField, 'lower');
 
       // Part A6: Measure-type honest wording (never say "% Share" for average or ratio measures!)
       let actionTitle: string;
@@ -794,7 +797,7 @@ export function buildPresentationSlides(
         );
         chartBullets = fitSlideBullets(
           [
-            `Peak Period: ${topBar.category} reached ${topBar.formattedValue} (${valField}).`,
+            `Peak Period: ${topBar.category} reached ${topBar.formattedValue} (${humanValField}).`,
             `Trough Period: ${lowBar.category} recorded ${lowBar.formattedValue}.`,
             `Period Average: ${formatCompactMetric(avgVal)} across ${bars.length} intervals.`,
             builtSeries.length >= 2
@@ -810,7 +813,7 @@ export function buildPresentationSlides(
           MAX_TITLE_CHARS
         );
         soWhat = fitTextToLimit(
-          `Top contributor "${topBar.category}" generates ${topBar.sharePct}% of ${valField}; top 2 capture ${bars
+          `Top contributor "${topBar.category}" generates ${topBar.sharePct}% of ${humanValField}; top 2 capture ${bars
             .slice(0, 2)
             .reduce((acc, b) => acc + b.sharePct, 0)
             .toFixed(1)}%.`,
@@ -818,7 +821,7 @@ export function buildPresentationSlides(
         );
         chartBullets = fitSlideBullets(
           [
-            `Leader: ${topBar.category} at ${topBar.formattedValue} (${topBar.sharePct}% share of ${valField}).`,
+            `Leader: ${topBar.category} at ${topBar.formattedValue} (${topBar.sharePct}% share of ${humanValField}).`,
             bars[1]
               ? `Runner-Up: ${bars[1].category} contributes ${bars[1].formattedValue} (${bars[1].sharePct}% share).`
               : `Single dominant category observed across current slice.`,
@@ -837,14 +840,14 @@ export function buildPresentationSlides(
           MAX_TITLE_CHARS
         );
         soWhat = fitTextToLimit(
-          `Benchmark average across ${bars.length} ${catField} cohorts is ${formatCompactMetric(
+          `Benchmark average across ${bars.length} ${humanCatField} cohorts is ${formatCompactMetric(
             avgVal
           )} (spread: ${lowBar.formattedValue} to ${topBar.formattedValue}).`,
           MAX_SOWHAT_CHARS
         );
         chartBullets = fitSlideBullets(
           [
-            `Highest Cohort: ${topBar.category} at ${topBar.formattedValue} (${valField}).`,
+            `Highest Cohort: ${topBar.category} at ${topBar.formattedValue} (${humanValField}).`,
             `Lowest Cohort: ${lowBar.category} at ${lowBar.formattedValue}.`,
             `Cohort Benchmark Average: ${formatCompactMetric(avgVal)} across ${bars.length} groups.`,
             `Measure Type: ${measureType.toUpperCase()} (${c.aggregation.toUpperCase()} by ${catField}).`,
@@ -857,7 +860,9 @@ export function buildPresentationSlides(
       keyChartSlidesData.push({
         chartId: c.id,
         chartTitle: resolvedChartTitle,
-        chartSubtitle: c.subtitle || `${ allYCols.join(' vs ') } by ${catField}`,
+        chartSubtitle:
+          c.subtitle ||
+          `${allYCols.map((y) => humanizeColumnLabel(y, 'sentence')).join(' vs ')} by ${humanCatField}`,
         intent: c.intent,
         measureType,
         pptxChartType,
@@ -868,7 +873,7 @@ export function buildPresentationSlides(
         nativeChart: {
           chartType: pptxChartType,
           title: resolvedChartTitle,
-          categoryLabel: catField,
+          categoryLabel: humanizeColumnLabel(catField, 'sentence'),
           measureType,
           valAxisMinVal: pptxChartType === 'bar' ? 0 : undefined,
           series: builtSeries,

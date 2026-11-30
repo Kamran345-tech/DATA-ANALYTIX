@@ -481,11 +481,11 @@ test.describe('Phase 1 & 3: Workflow Sidebar, Shrunk Page Header Stack, Mobile 3
           expect(presentStepBox!.x).toBeGreaterThanOrEqual(0);
           expect(presentStepBox!.x + presentStepBox!.width).toBeLessThanOrEqual(375);
 
-          // - Fix 5b: Mobile View options button shows icon + "View" (not just "options")
+          // - Fix 5b: Mobile View options button shows icon + visible "View options" label
           const viewBtnText = await page
             .getByTestId('exec-view-options-trigger')
             .innerText();
-          expect(viewBtnText.trim()).toBe('View');
+          expect(viewBtnText.trim()).toBe('View options');
 
           // - Verify CRM First Screen at 375x812: title wraps up to 2 lines, pencil icon sits inline right of label, 4 KPI cards AND hero area chart visible on the first screen
           await expect(page.locator('main [data-testid="clamped-dashboard-title"]').first()).toBeVisible();
@@ -637,17 +637,17 @@ test.describe('Phase 1 & 3: Workflow Sidebar, Shrunk Page Header Stack, Mobile 3
     await expect(page.getByTestId('exec-hero-area-chart')).toBeVisible();
     await expect(page.getByTestId('exec-hero-summary-metrics')).toBeVisible();
     await expect(page.getByTestId('exec-ranking-card')).toBeVisible();
-    await expect(page.getByTestId('exec-ranking-title')).toHaveText('Top customers by Units Sold');
+    await expect(page.getByTestId('exec-ranking-title')).toHaveText('Top customers by gross revenue');
     await expect(page.getByTestId('exec-ranking-title')).toHaveAttribute(
       'title',
-      /CustomerName.*UnitsSold/
+      /CustomerName.*GrossRevenue/
     );
     const rankingTitleHeight = await page
       .getByTestId('exec-ranking-title')
       .evaluate((el) => el.getBoundingClientRect().height);
     expect(
       rankingTitleHeight,
-      'At 1440px, "Top customers by Units Sold" title must use 1-2 lines (<= 44px height)'
+      'At 1440px, "Top customers by gross revenue" title must use 1-2 lines (<= 44px height)'
     ).toBeLessThanOrEqual(44);
     await expect(page.getByTestId('exec-ranking-view-all')).toBeVisible();
     await expect(page.getByTestId('exec-what-to-do-next')).toBeVisible();

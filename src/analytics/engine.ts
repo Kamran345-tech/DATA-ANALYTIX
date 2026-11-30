@@ -601,6 +601,62 @@ export function evaluateUnifiedKpiStatus(params: {
   };
 }
 
+const KNOWN_ACRONYMS = new Set([
+  'ebitda', 'cogs', 'opex', 'ar', 'ap', 'mrr', 'arr', 'acv', 'cac', 'ltv',
+  'roas', 'ctr', 'cpc', 'cpl', 'roi', 'npl', 'nim', 'car', 'otif', 'oee',
+  'mtbf', 'mttr', 'sla', 'nps', 'csat', 'ces', 'gmv', 'aov', 'dso', 'dpo',
+  'gpa', 'id', 'usd', 'pkr', 'eur', 'gbp', 'dau', 'mau', 'wau', 'arpu',
+]);
+
+/**
+ * Converts a raw column identifier (e.g. "revenue", "GrossRevenue", "units_sold", "SalesQuotaTarget")
+ * into a human-readable label (sentence case, lower case, or title case) while keeping raw names in tooltips.
+ */
+export function humanizeColumnLabel(
+  rawCol: string | null | undefined,
+  mode: 'sentence' | 'lower' | 'title' = 'sentence'
+): string {
+  const raw = String(rawCol ?? '').trim();
+  if (!raw) return 'Value';
+  const spaced = raw
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!spaced) return 'Value';
+
+  const words = spaced.split(' ').map((w, idx) => {
+    const lower = w.toLowerCase();
+    if (KNOWN_ACRONYMS.has(lower)) {
+      return lower.toUpperCase();
+    }
+    if (mode === 'title') {
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    }
+    if (mode === 'lower') {
+      return lower;
+    }
+    return idx === 0
+      ? lower.charAt(0).toUpperCase() + lower.slice(1)
+      : lower;
+  });
+
+  return words.join(' ');
+}
+
+export function formatTrendChartTitle(rawMetric: string | null | undefined): string {
+  const raw = String(rawMetric ?? '').trim();
+  if (!raw) return 'Performance trend';
+  return `${humanizeColumnLabel(raw, 'sentence')} trend`;
+}
+
+export function formatActualSeriesLabel(rawMetric: string | null | undefined): string {
+  const raw = String(rawMetric ?? '').trim();
+  if (!raw) return 'Actual value';
+  return `Actual ${humanizeColumnLabel(raw, 'lower')}`;
+}
+
 /**
  * Validates and reconciles chart title against mapped series count (Part A5):
  * Any chart title with "vs" or "and" between metrics requires >= 2 plotted series,
@@ -623,10 +679,11 @@ export function validateChartTitleAndSeries(
     };
   }
 
-  const primarySeries = seriesNames[0] || 'Value';
-  const cleanedTitle = categoryName
-    ? `${primarySeries} by ${categoryName}`
-    : `${primarySeries} Analysis`;
+  const primarySeries = humanizeColumnLabel(seriesNames[0] || 'Value', 'sentence');
+  const humanCat = categoryName ? humanizeColumnLabel(categoryName, 'lower') : '';
+  const cleanedTitle = humanCat
+    ? `${primarySeries} by ${humanCat}`
+    : `${primarySeries} analysis`;
 
   return {
     title: cleanedTitle,
