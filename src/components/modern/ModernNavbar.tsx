@@ -46,7 +46,7 @@ export const ModernNavbar: React.FC<ModernNavbarProps> = ({
     <header 
       role="banner"
       aria-label="Application Top Bar"
-      className="h-14 border-b border-[var(--modern-border)] bg-[var(--modern-bg-surface)] px-4 sm:px-6 flex items-center justify-between gap-4 select-none shrink-0 z-30"
+      className="h-14 border-b border-[var(--modern-border)] bg-[var(--modern-bg-surface)] px-4 sm:px-6 flex items-center justify-between gap-4 select-none shrink-0 z-layer-sticky"
     >
       {/* Zone 1: Brand & Dataset Context */}
       <div className="flex items-center gap-3 min-w-0">

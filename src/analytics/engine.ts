@@ -35,10 +35,13 @@ export interface KpiDeltaEvaluation {
   state: 'favorable' | 'unfavorable' | 'neutral';
   isFavorable: boolean | null;
   isNeutral: boolean;
+  isCapped: boolean;
   direction: 'up' | 'down' | 'flat';
   arrow: '▲' | '▼' | '—';
   signedText: string;
+  exactSignedText: string;
   textLabel: string;
+  exactTextLabel: string;
   colorToken: 'var(--success)' | 'var(--danger)' | 'var(--text-secondary)';
 }
 
@@ -47,6 +50,7 @@ export interface KpiDeltaEvaluation {
  * - Neutral when |delta| < 0.5% (color = neutral secondary token, never green for -0.1%!).
  * - When |delta| >= 0.5%: favorable if sign matches goodDirection ('up' -> positive, 'down' -> negative).
  * - Arrow & text label ("up 0.1%", "down 0.1%", "flat 0.0%") always reflect actual direction.
+ * - Caps visible display at ">999%" when |delta| > 999%, preserving exactTextLabel / exactSignedText for hover tooltips.
  */
 export function evaluateKpiDelta(
   deltaPercent: number | null | undefined,
@@ -59,24 +63,37 @@ export function evaluateKpiDelta(
       state: 'neutral',
       isFavorable: null,
       isNeutral: true,
+      isCapped: false,
       direction: 'flat',
       arrow: '—',
       signedText: '0.0%',
+      exactSignedText: '0.0%',
       textLabel: 'flat 0.0%',
+      exactTextLabel: 'flat 0.0%',
       colorToken: 'var(--text-secondary)',
     };
   }
 
   const abs = Math.abs(deltaPercent);
+  const isCapped = abs > 999;
   const direction: 'up' | 'down' | 'flat' =
     deltaPercent > 0 ? 'up' : deltaPercent < 0 ? 'down' : 'flat';
   const arrow: '▲' | '▼' | '—' =
     direction === 'up' ? '▲' : direction === 'down' ? '▼' : '—';
-  const signedText = `${deltaPercent > 0 ? '+' : ''}${deltaPercent.toFixed(1)}%`;
-  const textLabel =
+  const exactSignedText = `${deltaPercent > 0 ? '+' : ''}${deltaPercent.toFixed(1)}%`;
+  const signedText = isCapped
+    ? `${deltaPercent > 0 ? '+' : '-'}>999%`
+    : exactSignedText;
+  const exactTextLabel =
     direction === 'flat'
       ? `flat ${abs.toFixed(1)}%`
       : `${direction} ${abs.toFixed(1)}%`;
+  const textLabel =
+    direction === 'flat'
+      ? `flat ${abs.toFixed(1)}%`
+      : isCapped
+      ? `${direction} >999%`
+      : exactTextLabel;
 
   if (abs < 0.5) {
     return {
@@ -85,10 +102,13 @@ export function evaluateKpiDelta(
       state: 'neutral',
       isFavorable: null,
       isNeutral: true,
+      isCapped,
       direction,
       arrow,
       signedText,
+      exactSignedText,
       textLabel,
+      exactTextLabel,
       colorToken: 'var(--text-secondary)',
     };
   }
@@ -102,11 +122,64 @@ export function evaluateKpiDelta(
     state: isFavorable ? 'favorable' : 'unfavorable',
     isFavorable,
     isNeutral: false,
+    isCapped,
     direction,
     arrow,
     signedText,
+    exactSignedText,
     textLabel,
+    exactTextLabel,
     colorToken: isFavorable ? 'var(--success)' : 'var(--danger)',
+  };
+}
+
+export interface KpiSourceResolution {
+  sourceColumns: string[];
+  isComposite: boolean;
+  sourceColumn: string;
+  cardSourceText: string;
+}
+
+/**
+ * Resolves the real source column(s) or formula inputs for a KPI so composite KPIs
+ * never falsely display only their first required column (e.g. "Col: GrossRevenue" under Quota Attainment %).
+ */
+export function resolveKpiSourceDisplay(
+  kpi: {
+    requiredRoles?: string[];
+    needs?: string[];
+    source?: string;
+    formulaText?: string;
+  },
+  roleMapping: Record<string, string> = {}
+): KpiSourceResolution {
+  const roles = (kpi.requiredRoles && kpi.requiredRoles.length > 0
+    ? kpi.requiredRoles
+    : kpi.needs || []
+  ).filter(Boolean);
+
+  const uniqueCols: string[] = [];
+  for (const r of roles) {
+    const col = roleMapping[r] || r;
+    if (col && !uniqueCols.includes(col)) {
+      uniqueCols.push(col);
+    }
+  }
+
+  const isComposite = uniqueCols.length > 1;
+  const sourceColumn = uniqueCols.join(', ');
+  const cardSourceText =
+    uniqueCols.length === 0
+      ? ''
+      : uniqueCols.length === 1
+      ? `Col: ${uniqueCols[0]}`
+      : `Cols: ${uniqueCols.join(', ')}`;
+
+  return {
+    sourceColumns: uniqueCols,
+    isComposite,
+    sourceColumn,
+    cardSourceText,
   };
 }
 
@@ -121,6 +194,10 @@ export interface KpiPeriodSeriesResult {
   prevPeriodDeltaPct: number | null;
   priorYearDeltaPct: number | null;
   firstToLastDeltaPct: number | null;
+  previousPeriodValue: number | null;
+  currentPeriodValue: number | null;
+  previousPeriodLabel: string | null;
+  currentPeriodLabel: string | null;
   comparisonPeriodLabel: string | null;
 }
 
@@ -144,6 +221,10 @@ export function computeKpiPeriodSeries(
       prevPeriodDeltaPct: null,
       priorYearDeltaPct: null,
       firstToLastDeltaPct: null,
+      previousPeriodValue: null,
+      currentPeriodValue: null,
+      previousPeriodLabel: null,
+      currentPeriodLabel: null,
       comparisonPeriodLabel: null,
     };
   }
@@ -190,12 +271,21 @@ export function computeKpiPeriodSeries(
   let prevPeriodDeltaPct: number | null = null;
   let priorYearDeltaPct: number | null = null;
   let firstToLastDeltaPct: number | null = null;
+  let previousPeriodValue: number | null = null;
+  let currentPeriodValue: number | null = null;
+  let previousPeriodLabel: string | null = null;
+  let currentPeriodLabel: string | null = null;
   let comparisonPeriodLabel: string | null = null;
 
   if (points.length >= 2) {
     const lastPt = points[points.length - 1];
     const prevPt = points[points.length - 2];
     const firstPt = points[0];
+
+    previousPeriodValue = prevPt.value;
+    currentPeriodValue = lastPt.value;
+    previousPeriodLabel = prevPt.period;
+    currentPeriodLabel = lastPt.period;
 
     if (Math.abs(prevPt.value) > 1e-9) {
       prevPeriodDeltaPct = ((lastPt.value - prevPt.value) / Math.abs(prevPt.value)) * 100;
@@ -227,15 +317,40 @@ export function computeKpiPeriodSeries(
     prevPeriodDeltaPct,
     priorYearDeltaPct,
     firstToLastDeltaPct,
+    previousPeriodValue,
+    currentPeriodValue,
+    previousPeriodLabel,
+    currentPeriodLabel,
     comparisonPeriodLabel,
   };
+}
+
+export type KpiTargetSourceLabel = 'Your target' | 'Target column' | 'Industry benchmark';
+
+export type UnifiedKpiStatusLabel =
+  | 'On track'
+  | 'Watch'
+  | 'Action needed'
+  | 'Improving'
+  | 'Stable'
+  | 'Declining';
+
+export function resolveTargetSourceLabel(
+  source: 'user' | 'column' | 'pack' | null | undefined
+): KpiTargetSourceLabel | null {
+  if (source === 'user') return 'Your target';
+  if (source === 'column') return 'Target column';
+  if (source === 'pack') return 'Industry benchmark';
+  return null;
 }
 
 export interface RealKpiTargetResolution {
   targetValue: number | null;
   targetSource: 'user' | 'column' | 'pack' | null;
+  targetSourceLabel: KpiTargetSourceLabel | null;
   attainmentPct: number | null;
   vsTargetDeltaPct: number | null;
+  benchmarkTooLowHint: string | null;
 }
 
 /**
@@ -257,6 +372,7 @@ export function resolveRealKpiTarget(params: {
   roleMapping?: Record<string, string>;
   userTargets?: Record<string, number>;
   allowMappedBudgetColumn?: boolean;
+  explicitTargetSource?: 'user' | 'column' | 'pack' | null;
 }): RealKpiTargetResolution {
   const {
     kpiId,
@@ -269,6 +385,7 @@ export function resolveRealKpiTarget(params: {
     roleMapping = {},
     userTargets = {},
     allowMappedBudgetColumn = false,
+    explicitTargetSource,
   } = params;
 
   let targetValue: number | null = null;
@@ -280,7 +397,7 @@ export function resolveRealKpiTarget(params: {
     targetSource = 'user';
   } else if (typeof packTarget === 'number' && Number.isFinite(packTarget) && packTarget > 0) {
     targetValue = packTarget;
-    targetSource = 'pack';
+    targetSource = explicitTargetSource ?? 'pack';
   } else if (
     allowMappedBudgetColumn &&
     measureType === 'additive' &&
@@ -313,11 +430,15 @@ export function resolveRealKpiTarget(params: {
     actualValue === null ||
     !Number.isFinite(actualValue)
   ) {
+    const validTarget = targetValue && targetValue > 0 ? targetValue : null;
+    const validSource = validTarget ? targetSource : null;
     return {
-      targetValue: targetValue && targetValue > 0 ? targetValue : null,
-      targetSource: targetValue && targetValue > 0 ? targetSource : null,
+      targetValue: validTarget,
+      targetSource: validSource,
+      targetSourceLabel: resolveTargetSourceLabel(validSource),
       attainmentPct: null,
       vsTargetDeltaPct: null,
+      benchmarkTooLowHint: null,
     };
   }
 
@@ -333,32 +454,40 @@ export function resolveRealKpiTarget(params: {
   const vsTargetDeltaPct = Number(
     (((actualValue - targetValue) / Math.abs(targetValue)) * 100).toFixed(1)
   );
+  const benchmarkTooLowHint = attainmentPct > 150 ? 'Benchmark may be too low' : null;
 
   return {
     targetValue,
     targetSource,
+    targetSourceLabel: resolveTargetSourceLabel(targetSource),
     attainmentPct,
     vsTargetDeltaPct,
+    benchmarkTooLowHint,
   };
 }
 
 export interface UnifiedKpiStatusEvaluation {
   hasStatus: boolean;
-  statusLabel: 'On track' | 'Watch' | 'Action needed' | null;
+  statusLabel: UnifiedKpiStatusLabel | null;
   statusColorToken: 'var(--success)' | 'var(--warning)' | 'var(--danger)' | 'var(--text-secondary)';
   hasTarget: boolean;
   targetValue: number | null;
   targetSource: 'user' | 'column' | 'pack' | null;
+  targetSourceLabel: KpiTargetSourceLabel | null;
   attainmentPct: number | null;
+  benchmarkTooLowHint: string | null;
   activeDeltaPct: number | null;
   deltaEv: KpiDeltaEvaluation;
   comparisonSuffix: string;
 }
 
 /**
- * Single shared source of truth for KPI status (On track / Watch / Action needed) and change evaluation.
+ * Single shared source of truth for KPI status and change evaluation.
  * Used identically by VIP KPI cards, Target Radial Gauge, Boardroom Story Line, and PPTX/PDF exports.
- * - Derived ONLY from real attainment (when a real target exists) or from real delta against the chosen comparison.
+ * - When a real target (user, column, or pack benchmark) exists (`hasTarget === true`):
+ *   uses `'On track' | 'Watch' | 'Action needed'` derived from real attainment.
+ * - When no target exists (`hasTarget === false`, "No target set"):
+ *   uses `'Improving' | 'Stable' | 'Declining'` derived ONLY from the comparison delta.
  * - No target and no comparison delta -> `hasStatus: false, statusLabel: null` (shows no status badge).
  */
 export function evaluateUnifiedKpiStatus(params: {
@@ -372,6 +501,7 @@ export function evaluateUnifiedKpiStatus(params: {
   roleMapping?: Record<string, string>;
   userTargets?: Record<string, number>;
   allowMappedBudgetColumn?: boolean;
+  explicitTargetSource?: 'user' | 'column' | 'pack' | null;
   prevPeriodDeltaPct?: number | null;
   priorYearDeltaPct?: number | null;
   comparisonMode?: 'prev_period' | 'target' | 'last_year';
@@ -387,6 +517,7 @@ export function evaluateUnifiedKpiStatus(params: {
     roleMapping,
     userTargets,
     allowMappedBudgetColumn = false,
+    explicitTargetSource,
     prevPeriodDeltaPct = null,
     priorYearDeltaPct = null,
     comparisonMode = 'prev_period',
@@ -403,6 +534,7 @@ export function evaluateUnifiedKpiStatus(params: {
     roleMapping,
     userTargets,
     allowMappedBudgetColumn,
+    explicitTargetSource,
   });
 
   const activeDeltaPct =
@@ -422,7 +554,7 @@ export function evaluateUnifiedKpiStatus(params: {
   const deltaEv = evaluateKpiDelta(activeDeltaPct, favorableDirection);
   const hasTarget = targetRes.targetValue !== null && targetRes.attainmentPct !== null;
 
-  let statusLabel: 'On track' | 'Watch' | 'Action needed' | null = null;
+  let statusLabel: UnifiedKpiStatusLabel | null = null;
   let statusColorToken:
     | 'var(--success)'
     | 'var(--warning)'
@@ -442,13 +574,13 @@ export function evaluateUnifiedKpiStatus(params: {
     }
   } else if (deltaEv.hasDelta) {
     if (deltaEv.state === 'favorable') {
-      statusLabel = 'On track';
+      statusLabel = 'Improving';
       statusColorToken = 'var(--success)';
     } else if (deltaEv.state === 'neutral') {
-      statusLabel = 'Watch';
+      statusLabel = 'Stable';
       statusColorToken = 'var(--warning)';
     } else {
-      statusLabel = 'Action needed';
+      statusLabel = 'Declining';
       statusColorToken = 'var(--danger)';
     }
   }
@@ -460,7 +592,9 @@ export function evaluateUnifiedKpiStatus(params: {
     hasTarget,
     targetValue: targetRes.targetValue,
     targetSource: targetRes.targetSource,
+    targetSourceLabel: targetRes.targetSourceLabel,
     attainmentPct: targetRes.attainmentPct,
+    benchmarkTooLowHint: targetRes.benchmarkTooLowHint,
     activeDeltaPct,
     deltaEv,
     comparisonSuffix,
@@ -970,6 +1104,8 @@ export function computeKpis(
         unit: kpi.unit,
       });
 
+    const sourceRes = resolveKpiSourceDisplay(kpi, roleMapping);
+
     if (!hasRows || missingRoles.length > 0) {
       const mRoles = missingRoles.length > 0 ? missingRoles : kpi.requiredRoles;
       return {
@@ -982,6 +1118,9 @@ export function computeKpis(
         goodDirection: kpi.favorableDirection,
         requiredRoles: kpi.requiredRoles,
         needs: kpi.requiredRoles,
+        sourceColumns: sourceRes.sourceColumns,
+        isCompositeSource: sourceRes.isComposite,
+        sourceDisplayLabel: sourceRes.cardSourceText,
         formulaText: kpi.formulaText,
         source: kpi.source,
         assumption: kpi.assumption,
@@ -1014,6 +1153,9 @@ export function computeKpis(
         goodDirection: kpi.favorableDirection,
         requiredRoles: kpi.requiredRoles,
         needs: kpi.requiredRoles,
+        sourceColumns: sourceRes.sourceColumns,
+        isCompositeSource: sourceRes.isComposite,
+        sourceDisplayLabel: sourceRes.cardSourceText,
         formulaText: kpi.formulaText,
         source: kpi.source,
         assumption: kpi.assumption,
@@ -1036,6 +1178,11 @@ export function computeKpis(
     let deltaPct: number | null = periodSeriesRes.prevPeriodDeltaPct;
     let isFavorableDelta: boolean | null = null;
     const sparkline: number[] = periodSeriesRes.sparkline;
+    let previousPeriodValue = periodSeriesRes.previousPeriodValue;
+    let currentPeriodValue = periodSeriesRes.currentPeriodValue;
+    let previousPeriodLabel = periodSeriesRes.previousPeriodLabel;
+    let currentPeriodLabel = periodSeriesRes.currentPeriodLabel;
+    let comparisonPeriodLabel = periodSeriesRes.comparisonPeriodLabel;
 
     if (deltaPct !== null && Number.isFinite(deltaPct)) {
       const evalDelta = evaluateKpiDelta(deltaPct, kpi.favorableDirection);
@@ -1051,6 +1198,11 @@ export function computeKpis(
         Math.abs(firstVal) > 1e-9
       ) {
         deltaPct = ((secondVal - firstVal) / Math.abs(firstVal)) * 100;
+        previousPeriodValue = firstVal;
+        currentPeriodValue = secondVal;
+        previousPeriodLabel = 'First half';
+        currentPeriodLabel = 'Second half';
+        comparisonPeriodLabel = 'First half → Second half';
         const evalDelta = evaluateKpiDelta(deltaPct, kpi.favorableDirection);
         isFavorableDelta = evalDelta.isFavorable;
       }
@@ -1066,6 +1218,9 @@ export function computeKpis(
       goodDirection: kpi.favorableDirection,
       requiredRoles: kpi.requiredRoles,
       needs: kpi.requiredRoles,
+      sourceColumns: sourceRes.sourceColumns,
+      isCompositeSource: sourceRes.isComposite,
+      sourceDisplayLabel: sourceRes.cardSourceText,
       formulaText: kpi.formulaText,
       source: kpi.source,
       assumption: kpi.assumption,
@@ -1075,6 +1230,15 @@ export function computeKpis(
       deltaPct,
       changePercent: deltaPct,
       priorYearDeltaPct: periodSeriesRes.priorYearDeltaPct,
+      previousPeriodValue,
+      currentPeriodValue,
+      formattedPreviousPeriodValue:
+        previousPeriodValue !== null ? formatKpiMetric(previousPeriodValue, kpi.unit) : null,
+      formattedCurrentPeriodValue:
+        currentPeriodValue !== null ? formatKpiMetric(currentPeriodValue, kpi.unit) : null,
+      previousPeriodLabel,
+      currentPeriodLabel,
+      comparisonPeriodLabel,
       isFavorableDelta,
       sparkline,
       periodSeries: periodSeriesRes.points,

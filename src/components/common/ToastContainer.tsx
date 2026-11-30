@@ -194,7 +194,7 @@ export const ToastContainer: React.FC = () => {
   return (
     <aside 
       aria-label="Notifications"
-      className="fixed bottom-3 left-1/2 -translate-x-1/2 sm:bottom-5 sm:right-5 sm:left-auto sm:translate-x-0 z-[120] flex flex-col items-center sm:items-end gap-2 max-w-[320px] sm:max-w-[340px] w-full pointer-events-none px-3 sm:px-0"
+      className="fixed bottom-3 left-1/2 -translate-x-1/2 sm:bottom-5 sm:right-5 sm:left-auto sm:translate-x-0 z-layer-toast flex flex-col items-center sm:items-end gap-2 max-w-[320px] sm:max-w-[340px] w-full pointer-events-none px-3 sm:px-0"
     >
       <div className="flex flex-col-reverse gap-2 pointer-events-auto w-full">
         {visibleToasts.map((item) => (

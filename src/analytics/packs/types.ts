@@ -179,6 +179,9 @@ export interface ComputedPackKpi {
   goodDirection: FavorableDirection;
   requiredRoles: Role[];
   needs: Role[];
+  sourceColumns?: string[];
+  isCompositeSource?: boolean;
+  sourceDisplayLabel?: string;
   formulaText: string;
   source: string;
   assumption?: string;
@@ -188,6 +191,13 @@ export interface ComputedPackKpi {
   deltaPct: number | null;
   changePercent: number | null;
   priorYearDeltaPct?: number | null;
+  previousPeriodValue?: number | null;
+  currentPeriodValue?: number | null;
+  formattedPreviousPeriodValue?: string | null;
+  formattedCurrentPeriodValue?: string | null;
+  previousPeriodLabel?: string | null;
+  currentPeriodLabel?: string | null;
+  comparisonPeriodLabel?: string | null;
   isFavorableDelta: boolean | null;
   sparkline: number[];
   periodSeries?: Array<{ period: string; value: number }>;

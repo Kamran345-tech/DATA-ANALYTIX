@@ -184,6 +184,51 @@ export function computeAnalytics(
   const kpis: KPI[] = [];
   const usedColNames = new Set<string>();
 
+  const computePeriodSeriesForMetric = (
+    evaluateSubset: (subset: Record<string, any>[]) => number | null
+  ): {
+    points: Array<{ period: string; value: number }>;
+    sparkline: number[];
+    prevVal?: number;
+    curVal?: number;
+    prevLabel?: string;
+    curLabel?: string;
+  } => {
+    if (!primaryDateCol || rows.length === 0) {
+      return { points: [], sparkline: [] };
+    }
+    const groups = new Map<string, Record<string, any>[]>();
+    for (const r of rows) {
+      const rawD = r[primaryDateCol];
+      if (rawD === null || rawD === undefined || String(rawD).trim() === '') continue;
+      const k = String(rawD).trim();
+      const arr = groups.get(k);
+      if (arr) arr.push(r);
+      else groups.set(k, [r]);
+    }
+    const sortedKeys = Array.from(groups.keys()).sort((a, b) => a.localeCompare(b));
+    const points: Array<{ period: string; value: number }> = [];
+    for (const pk of sortedKeys) {
+      const grp = groups.get(pk) || [];
+      if (grp.length === 0) continue;
+      const val = evaluateSubset(grp);
+      if (val !== null && Number.isFinite(val)) {
+        points.push({ period: pk, value: Number(val.toFixed(2)) });
+      }
+    }
+    const sparkline = points.length >= 3 ? points.map(p => p.value) : [];
+    const prevPt = points.length >= 2 ? points[points.length - 2] : undefined;
+    const curPt = points.length >= 2 ? points[points.length - 1] : undefined;
+    return {
+      points,
+      sparkline,
+      prevVal: prevPt?.value,
+      curVal: curPt?.value,
+      prevLabel: prevPt?.period,
+      curLabel: curPt?.period,
+    };
+  };
+
   // Helper to push a formatted KPI
   const pushKpiForCol = (colName: string, customTitle?: string, forceRate?: boolean) => {
     if (usedColNames.has(colName)) return;
@@ -192,11 +237,33 @@ export function computeAnalytics(
     const st = getMetricStats(colName, isRateOrAvg);
     if (!st) return;
 
+    const seriesInfo = computePeriodSeriesForMetric((subset) => {
+      const nums = subset
+        .filter(r => r[colName] !== null && r[colName] !== undefined && r[colName] !== '')
+        .map(r => parseRobustNumber(r[colName]).value)
+        .filter((v): v is number => v !== null && !isNaN(v));
+      if (nums.length === 0) return null;
+      const total = nums.reduce((a, b) => a + b, 0);
+      return isRateOrAvg ? total / nums.length : total;
+    });
+
+    const curWindowVal = currentRows.length > 0
+      ? (() => {
+          const curV = currentRows
+            .filter(r => r[colName] !== null && r[colName] !== undefined && r[colName] !== '')
+            .map(r => parseRobustNumber(r[colName]).value)
+            .filter((v): v is number => v !== null && !isNaN(v));
+          if (curV.length === 0) return undefined;
+          return isRateOrAvg ? curV.reduce((a, b) => a + b, 0) / curV.length : curV.reduce((a, b) => a + b, 0);
+        })()
+      : undefined;
+
     const change = st.changePct !== undefined ? Math.round(st.changePct * 10) / 10 : undefined;
     const status: KPI['status'] = (change ?? 0) >= 5 ? 'Above Target' : (change ?? 0) < -5 ? 'At Risk' : 'On Track';
     const finalTitle = customTitle || profile.title;
     const formattedVal = profile.format(st.mainVal);
     const formattedPrev = st.prevVal !== undefined ? profile.format(st.prevVal) : undefined;
+    const formattedCur = curWindowVal !== undefined ? profile.format(curWindowVal) : undefined;
 
     kpis.push({
       id: `kpi-col-${colName.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
@@ -205,11 +272,20 @@ export function computeAnalytics(
       formattedValue: formattedVal,
       previousValue: st.prevVal !== undefined ? Math.round(st.prevVal * 100) / 100 : undefined,
       formattedPreviousValue: formattedPrev,
-      change: st.prevVal !== undefined ? Math.round((st.mainVal - st.prevVal) * 100) / 100 : undefined,
+      currentPeriodValue: curWindowVal !== undefined ? Math.round(curWindowVal * 100) / 100 : undefined,
+      formattedCurrentPeriodValue: formattedCur,
+      previousPeriodLabel: 'Prior period',
+      currentPeriodLabel: 'Current period',
+      comparisonPeriodLabel: 'Prior period → Current period',
+      change: st.prevVal !== undefined && curWindowVal !== undefined ? Math.round((curWindowVal - st.prevVal) * 100) / 100 : undefined,
       changePercent: change,
       status,
       period: primaryDateCol ? 'Current Trailing Window vs Prior' : 'Audited Dataset Total',
       sourceColumn: colName,
+      sourceColumns: [colName],
+      isCompositeSource: false,
+      sparkline: seriesInfo.sparkline,
+      periodSeries: seriesInfo.points,
       aggregation: isRateOrAvg ? 'avg' : 'sum',
       calculation: `${(isRateOrAvg ? 'avg' : 'sum').toUpperCase()}('${tableName}'[${colName}])`,
       traceableSource: `${tableName}.${colName}`,
@@ -242,13 +318,16 @@ export function computeAnalytics(
     };
     const profitVal = calcProfit(rows);
     let prevProfitVal: number | undefined;
+    let curProfitVal: number | undefined;
     let profitChangePct: number | undefined;
     if (currentRows.length > 0 && priorRows.length > 0) {
       const curP = calcProfit(currentRows);
       const priP = calcProfit(priorRows);
       prevProfitVal = priP;
+      curProfitVal = curP;
       if (priP !== 0) profitChangePct = Math.round(((curP - priP) / Math.abs(priP)) * 1000) / 10;
     }
+    const profitSeriesInfo = computePeriodSeriesForMetric((subset) => calcProfit(subset));
     const status: KPI['status'] = (profitChangePct ?? 0) >= 5 ? 'Above Target' : (profitChangePct ?? 0) < -5 ? 'At Risk' : 'On Track';
     kpis.push({
       id: 'kpi-gross-profit',
@@ -257,10 +336,19 @@ export function computeAnalytics(
       formattedValue: formatMetricValue(profitVal, 'profit', false),
       previousValue: prevProfitVal !== undefined ? Math.round(prevProfitVal * 100) / 100 : undefined,
       formattedPreviousValue: prevProfitVal !== undefined ? formatMetricValue(prevProfitVal, 'profit', false) : undefined,
+      currentPeriodValue: curProfitVal !== undefined ? Math.round(curProfitVal * 100) / 100 : undefined,
+      formattedCurrentPeriodValue: curProfitVal !== undefined ? formatMetricValue(curProfitVal, 'profit', false) : undefined,
+      previousPeriodLabel: 'Prior period',
+      currentPeriodLabel: 'Current period',
+      comparisonPeriodLabel: 'Prior period → Current period',
       changePercent: profitChangePct,
       status,
       period: primaryDateCol ? 'Current Trailing Window vs Prior' : 'Audited Dataset Total',
       sourceColumn: `${revCol} - ${costCol}`,
+      sourceColumns: [revCol, costCol],
+      isCompositeSource: true,
+      sparkline: profitSeriesInfo.sparkline,
+      periodSeries: profitSeriesInfo.points,
       aggregation: 'sum',
       calculation: `SUM('${tableName}'[${revCol}]) - SUM('${tableName}'[${costCol}])`,
       traceableSource: `${tableName}.${revCol} - ${tableName}.${costCol}`,
@@ -1370,15 +1458,41 @@ export function calculateKpiFromParameters(
   };
 
   let prevVal: number | undefined;
+  let curVal: number | undefined;
   let changePct: number | undefined;
   if (priorRows.length > 0 && currentRows.length > 0) {
     const priV = computeForSubset(priorRows);
     const curV = computeForSubset(currentRows);
     prevVal = priV;
+    curVal = curV;
     if (priV !== 0) {
       changePct = Math.round(((curV - priV) / Math.abs(priV)) * 1000) / 10;
     }
   }
+
+  // Compute real time-series sparkline across distinct date periods (>= 3 periods required)
+  const periodSeries: Array<{ period: string; value: number }> = [];
+  if (dateColName && rows.length > 0 && rows[0] && dateColName in rows[0]) {
+    const periodMap = new Map<string, Record<string, any>[]>();
+    for (const r of rows) {
+      const rawD = r[dateColName];
+      if (rawD === null || rawD === undefined || String(rawD).trim() === '') continue;
+      const k = String(rawD).trim();
+      const arr = periodMap.get(k);
+      if (arr) arr.push(r);
+      else periodMap.set(k, [r]);
+    }
+    const sortedKeys = Array.from(periodMap.keys()).sort((a, b) => a.localeCompare(b));
+    for (const pk of sortedKeys) {
+      const grp = periodMap.get(pk) || [];
+      if (grp.length === 0) continue;
+      const v = computeForSubset(grp);
+      if (Number.isFinite(v)) {
+        periodSeries.push({ period: pk, value: Number(v.toFixed(2)) });
+      }
+    }
+  }
+  const sparkline = periodSeries.length >= 3 ? periodSeries.map(p => p.value) : [];
 
   // Format value
   const formatType = params.formatType || (
@@ -1408,6 +1522,7 @@ export function calculateKpiFromParameters(
 
   const formattedVal = applyFormat(mainVal);
   const formattedPrev = prevVal !== undefined ? applyFormat(prevVal) : undefined;
+  const formattedCur = curVal !== undefined ? applyFormat(curVal) : undefined;
 
   let status: KPIStatus = 'On Track';
   if (params.status && params.status !== 'auto') {
@@ -1428,11 +1543,20 @@ export function calculateKpiFromParameters(
     formattedValue: formattedVal,
     previousValue: prevVal !== undefined ? Math.round(prevVal * 100) / 100 : undefined,
     formattedPreviousValue: formattedPrev,
-    change: prevVal !== undefined ? Math.round((mainVal - prevVal) * 100) / 100 : undefined,
+    currentPeriodValue: curVal !== undefined ? Math.round(curVal * 100) / 100 : undefined,
+    formattedCurrentPeriodValue: formattedCur,
+    previousPeriodLabel: 'Prior period',
+    currentPeriodLabel: 'Current period',
+    comparisonPeriodLabel: 'Prior period → Current period',
+    change: prevVal !== undefined && curVal !== undefined ? Math.round((curVal - prevVal) * 100) / 100 : undefined,
     changePercent: changePct,
     status,
     period: params.period || (dateColName ? 'Latest Trailing Window vs Prior' : 'Audited Scope Total'),
     sourceColumn: colName,
+    sourceColumns: isCountAll ? [] : [colName],
+    isCompositeSource: false,
+    sparkline,
+    periodSeries,
     aggregation: agg,
     calculation: daxFormula,
     traceableSource: isCountAll ? `${tableName}.*` : `${tableName}.${colName}`,

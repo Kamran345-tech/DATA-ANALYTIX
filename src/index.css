@@ -101,6 +101,15 @@
     --elevation-2: 0 8px 24px -6px rgba(2, 6, 23, 0.48);
     --elevation-3: 0 18px 42px -10px rgba(2, 6, 23, 0.65);
 
+    /* Unified Z-Index Scale (page 0, sticky 10, dropdown 20, drawer 30, modal 40, toast 50, tooltip 60) */
+    --z-page: 0;
+    --z-sticky: 10;
+    --z-dropdown: 20;
+    --z-drawer: 30;
+    --z-modal: 40;
+    --z-toast: 50;
+    --z-tooltip: 60;
+
     /* Single Source of Truth Semantic Theme Tokens (Dark Default) */
     --bg-app: #0B1120;
     --bg-sidebar: #0E1629;
@@ -2221,5 +2230,74 @@ html[data-design-system-v3="true"] :focus-visible {
     padding-bottom: 132px !important;
   }
 }
+
+/* ========================================================================== */
+/* 18. UNIFIED Z-INDEX SCALE & SINGLE FLOATING LAYER GOVERNANCE               */
+/* ========================================================================== */
+.z-layer-page { z-index: var(--z-page, 0); }
+.z-layer-sticky { z-index: var(--z-sticky, 10); }
+.z-layer-dropdown { z-index: var(--z-dropdown, 20); }
+.z-layer-drawer { z-index: var(--z-drawer, 30); }
+.z-layer-modal { z-index: var(--z-modal, 40); }
+.z-layer-toast { z-index: var(--z-toast, 50); }
+.z-layer-tooltip { z-index: var(--z-tooltip, 60); }
+@media (min-width: 1024px) {
+  .lg\:z-layer-sticky { z-index: var(--z-sticky, 10); }
+}
+
+/* Disable KPI card hover lifts while a drawer or modal is open */
+html[data-floating-layer-open] .card-3d,
+html[data-floating-layer-open] .card-3d:hover,
+html[data-floating-layer-open] .pack-kpi-card,
+html[data-floating-layer-open] .pack-kpi-card:hover,
+html[data-floating-layer-open] .glass-card,
+html[data-floating-layer-open] .glass-card:hover {
+  transform: none !important;
+  transition: none !important;
+}
+
+/* View Options Drawer slide-in (200ms; none when prefers-reduced-motion) */
+@keyframes execDrawerSlideRight {
+  0% {
+    transform: translateX(100%);
+    opacity: 0.85;
+  }
+  100% {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes execDrawerSlideUp {
+  0% {
+    transform: translateY(100%);
+    opacity: 0.85;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.exec-view-drawer-panel {
+  background-color: var(--bg-card) !important;
+  background-image: none !important;
+  border-color: var(--border-subtle) !important;
+  box-shadow: var(--elevation-3) !important;
+  animation: execDrawerSlideRight 200ms cubic-bezier(0.22, 1, 0.36, 1) 1 both;
+}
+
+@media (max-width: 768px) {
+  .exec-view-drawer-panel {
+    animation: execDrawerSlideUp 200ms cubic-bezier(0.22, 1, 0.36, 1) 1 both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .exec-view-drawer-panel {
+    animation: none !important;
+  }
+}
+
 
 

@@ -151,7 +151,7 @@ test.describe('Phase 1 & 3: Workflow Sidebar, Shrunk Page Header Stack, Mobile 3
     await expect(page.getByTestId('exec-view-options-popover')).toBeVisible();
     await expect(page.getByTestId('exec-view-options-preview')).toBeVisible();
     await page.getByTestId('view-option-theme-wall_street').click();
-    await viewOptionsBtn.click();
+    await page.getByTestId('exec-view-options-close').click();
 
     // Verify CRM First Screen at 1440x900: title, one-line summary, all 4 KPI cards AND hero area chart are visible in the first screenful
     await expect(page.locator('main [data-testid="clamped-dashboard-title"]').first()).toBeVisible();

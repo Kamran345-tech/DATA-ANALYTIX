@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { 
   TrendingUp, 
   TrendingDown, 
@@ -54,10 +55,11 @@ import { DataEngineeringSuite } from './DataEngineeringSuite';
 import { EditableDashboardTitle } from '../common/EditableDashboardTitle';
 import { EditableAnalystName } from '../common/EditableAnalystName';
 import { KpiCardEditorModal } from '../common/KpiCardEditorModal';
-import { Tooltip } from '../common/Tooltip';
+import { Tooltip, notifyFloatingLayerOpened } from '../common/Tooltip';
 import { DownloadMenu } from '../common/DownloadMenu';
 import { PagePurposeBar } from '../common/PagePurposeBar';
 import { buildSopFileName } from '../../config/designTokens';
+import { evaluateKpiDelta, resolveKpiSourceDisplay } from '../../analytics/engine';
 import { 
   TimeSeriesAreaChart, 
   Pareto8020Chart, 
@@ -163,6 +165,93 @@ export const ExecutiveDashboard: React.FC = () => {
   const [askDataQuery, setAskDataQuery] = useState('');
   const [isViewOptionsOpen, setIsViewOptionsOpen] = useState(false);
   const [isMoreActionsOpen, setIsMoreActionsOpen] = useState(false);
+  const [isKpiEditMode, setIsKpiEditMode] = useState(false);
+  const viewOptionsTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const viewOptionsDrawerRef = React.useRef<HTMLDivElement | null>(null);
+  const viewOptionsCloseBtnRef = React.useRef<HTMLButtonElement | null>(null);
+
+  // Single Floating Layer Governance + Focus Trap + Scroll Lock for View Options Drawer
+  useEffect(() => {
+    const htmlEl = document.documentElement;
+    const mainEl = document.getElementById('main-content');
+
+    if (isViewOptionsOpen) {
+      htmlEl.setAttribute('data-floating-layer-open', 'drawer');
+      notifyFloatingLayerOpened();
+      const prevBodyOverflow = document.body.style.overflow;
+      const prevMainOverflow = mainEl ? mainEl.style.overflow : '';
+      document.body.style.overflow = 'hidden';
+      if (mainEl) mainEl.style.overflow = 'hidden';
+
+      // Move initial focus into the drawer close button
+      const focusTimer = setTimeout(() => {
+        if (viewOptionsCloseBtnRef.current) {
+          viewOptionsCloseBtnRef.current.focus();
+        } else if (viewOptionsDrawerRef.current) {
+          viewOptionsDrawerRef.current.focus();
+        }
+      }, 10);
+
+      const handleKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          setIsViewOptionsOpen(false);
+          viewOptionsTriggerRef.current?.focus();
+          return;
+        }
+        if (e.key === 'Tab' && viewOptionsDrawerRef.current) {
+          const focusable = Array.from(
+            viewOptionsDrawerRef.current.querySelectorAll<HTMLElement>(
+              'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+            )
+          );
+          if (focusable.length === 0) return;
+          const first = focusable[0];
+          const last = focusable[focusable.length - 1];
+          const active = document.activeElement as HTMLElement | null;
+          if (e.shiftKey) {
+            if (!active || active === first || !viewOptionsDrawerRef.current.contains(active)) {
+              e.preventDefault();
+              last.focus();
+            }
+          } else {
+            if (!active || active === last || !viewOptionsDrawerRef.current.contains(active)) {
+              e.preventDefault();
+              first.focus();
+            }
+          }
+        }
+      };
+
+      window.addEventListener('keydown', handleKeyDown, true);
+      return () => {
+        clearTimeout(focusTimer);
+        window.removeEventListener('keydown', handleKeyDown, true);
+        htmlEl.removeAttribute('data-floating-layer-open');
+        document.body.style.overflow = prevBodyOverflow;
+        if (mainEl) mainEl.style.overflow = prevMainOverflow;
+      };
+    } else {
+      if (htmlEl.getAttribute('data-floating-layer-open') === 'drawer') {
+        htmlEl.removeAttribute('data-floating-layer-open');
+      }
+    }
+  }, [isViewOptionsOpen]);
+
+  // Also mark floating layer open when KpiCardEditorModal is active
+  useEffect(() => {
+    const htmlEl = document.documentElement;
+    if (editingKpi) {
+      htmlEl.setAttribute('data-floating-layer-open', 'modal');
+      notifyFloatingLayerOpened();
+      return () => {
+        if (htmlEl.getAttribute('data-floating-layer-open') === 'modal') {
+          htmlEl.removeAttribute('data-floating-layer-open');
+        }
+      };
+    }
+  }, [editingKpi]);
 
 
   // Compute filtered value for a KPI based on active slicers/filters
@@ -248,10 +337,15 @@ export const ExecutiveDashboard: React.FC = () => {
     return columns.filter(c => c.dataType === 'string' && !c.name.toLowerCase().includes('id'));
   }, [columns]);
 
-  // Selected metric for trend chart
-  const [selectedTrendMetric, setSelectedTrendMetric] = useState<string>(
-    analytics.trends[0]?.metric || numericCols[0]?.name || ''
-  );
+  // Selected metric for trend chart — prefer primary revenue/sales/financial metric so chart title & series match
+  const preferredDefaultMetric = useMemo(() => {
+    const revMetric = numericCols.find(c =>
+      /revenue|sales|income|turnover|amount|profit|gmv|arr|mrr/i.test(c.name)
+    )?.name;
+    return revMetric || analytics.trends[0]?.metric || numericCols[0]?.name || '';
+  }, [numericCols, analytics.trends]);
+
+  const [selectedTrendMetric, setSelectedTrendMetric] = useState<string>(preferredDefaultMetric);
 
   // Selected dimension for segment chart
   const [selectedDimension, setSelectedDimension] = useState<string>(
@@ -261,12 +355,12 @@ export const ExecutiveDashboard: React.FC = () => {
   // Automatically adapt trend metric and segment dimension when active dataset changes
   useEffect(() => {
     if (numericCols.length > 0 && !numericCols.some(c => c.name === selectedTrendMetric)) {
-      setSelectedTrendMetric(numericCols[0].name);
+      setSelectedTrendMetric(preferredDefaultMetric || numericCols[0].name);
     }
     if (stringCols.length > 0 && !stringCols.some(c => c.name === selectedDimension)) {
       setSelectedDimension(stringCols[0].name);
     }
-  }, [columns, numericCols, stringCols]);
+  }, [columns, numericCols, stringCols, preferredDefaultMetric]);
 
   // Visual card renaming & creation state in Executive Dashboard
   const [editingVisId, setEditingVisId] = useState<string | null>(null);
@@ -558,27 +652,41 @@ export const ExecutiveDashboard: React.FC = () => {
       const computed = analyticsMod.computeKpis(targetPack, filteredRows, roleMap);
       const available = computed.filter((k) => k.status === 'available');
       if (available.length >= 4) {
-        return available.slice(0, 4).map((k) => ({
-          id: k.id,
-          name: k.label,
-          value: k.value ?? 0,
-          formattedValue: k.formattedValue,
-          change: Math.round((k.changePercent ?? 0) * 10) / 10,
-          changePercent:
-            typeof k.changePercent === 'number'
-              ? Math.round(k.changePercent * 10) / 10
-              : undefined,
-          unit: k.unit,
-          period: targetPack!.name,
-          status: 'On Track',
-          sourceColumn: roleMap[k.needs[0]] || k.needs[0] || colNames[0] || 'metric',
-          calculation: k.source,
-          aggregation: 'sum',
-          definition: k.formulaText,
-          traceableSource: `${targetPack!.id}.${k.id}`,
-          goodDirection: k.goodDirection || 'up',
-          isPackSynced: true,
-        } as KPI));
+        return available.slice(0, 4).map((k) => {
+          const srcRes = resolveKpiSourceDisplay(k, roleMap);
+          return {
+            id: k.id,
+            name: k.label,
+            value: k.value ?? 0,
+            formattedValue: k.formattedValue,
+            previousValue: k.previousPeriodValue ?? undefined,
+            formattedPreviousValue: k.formattedPreviousPeriodValue ?? undefined,
+            currentPeriodValue: k.currentPeriodValue ?? undefined,
+            formattedCurrentPeriodValue: k.formattedCurrentPeriodValue ?? undefined,
+            previousPeriodLabel: k.previousPeriodLabel ?? undefined,
+            currentPeriodLabel: k.currentPeriodLabel ?? undefined,
+            comparisonPeriodLabel: k.comparisonPeriodLabel ?? undefined,
+            change: Math.round((k.changePercent ?? 0) * 10) / 10,
+            changePercent:
+              typeof k.changePercent === 'number'
+                ? Math.round(k.changePercent * 10) / 10
+                : undefined,
+            unit: k.unit,
+            period: targetPack!.name,
+            status: 'On Track',
+            sourceColumn: srcRes.sourceColumn || colNames[0] || 'metric',
+            sourceColumns: srcRes.sourceColumns,
+            isCompositeSource: srcRes.isComposite,
+            sparkline: k.sparkline || [],
+            periodSeries: k.periodSeries || [],
+            calculation: k.source,
+            aggregation: 'sum',
+            definition: k.formulaText,
+            traceableSource: `${targetPack!.id}.${k.id}`,
+            goodDirection: k.goodDirection || 'up',
+            isPackSynced: true,
+          } as KPI;
+        });
       }
       return [];
     } catch {
@@ -772,7 +880,7 @@ export const ExecutiveDashboard: React.FC = () => {
     <div className="space-y-3 pb-12 animate-fadeIn w-full">
       {/* Download notification toast */}
       {downloadSuccess && (
-        <div className="fixed bottom-20 sm:bottom-6 right-6 z-50 bg-sky-50 dark:bg-cyan-950/90 border border-sky-300 dark:border-cyan-500/50 text-sky-800 dark:text-cyan-300 px-4 py-2.5 rounded-xl text-xs font-semibold shadow-xl flex items-center gap-2">
+        <div className="fixed bottom-20 sm:bottom-6 right-6 z-layer-toast bg-sky-50 dark:bg-cyan-950/90 border border-sky-300 dark:border-cyan-500/50 text-sky-800 dark:text-cyan-300 px-4 py-2.5 rounded-xl text-xs font-semibold shadow-xl flex items-center gap-2">
           <ShieldCheck className="w-4 h-4 text-sky-600 dark:text-cyan-400" />
           <span>{downloadSuccess}</span>
         </div>
@@ -881,189 +989,27 @@ export const ExecutiveDashboard: React.FC = () => {
                   <span className="hidden sm:inline">Present</span>
                 </button>
 
-                {/* View Options Popover (Perspective + Theme + Live Preview + Reset layout) */}
+                {/* View Options Trigger (Opens Right-Side Drawer / Mobile Bottom Sheet) */}
                 <div className="relative">
                   <button
+                    ref={viewOptionsTriggerRef}
                     type="button"
                     data-testid="exec-view-options-trigger"
                     aria-expanded={isViewOptionsOpen}
+                    aria-haspopup="dialog"
                     aria-label="View options"
                     onClick={() => {
                       setIsViewOptionsOpen((prev) => !prev);
                       setIsMoreActionsOpen(false);
                     }}
-                    className="min-h-[32px] sm:min-h-[36px] px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-input hover:bg-elevated border border-subtle text-xs font-semibold text-primary inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer whitespace-nowrap"
-                    title="Customize Dashboard Perspective & Visual Theme"
+                    className="min-h-[32px] sm:min-h-[36px] px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-input hover:bg-elevated border border-subtle text-xs font-semibold text-primary inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-accent"
+                    title="Customize layout, colours, and presentation"
                   >
                     <Sliders className="w-3.5 h-3.5 text-accent shrink-0" />
                     <span>
                       View<span className="hidden sm:inline"> options</span>
                     </span>
                   </button>
-
-                  {isViewOptionsOpen && (
-                    <div
-                      data-testid="exec-view-options-popover"
-                      role="dialog"
-                      aria-label="Dashboard View Options"
-                      className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-strong bg-card text-primary p-4 shadow-2xl z-50 space-y-3"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-primary flex items-center gap-1.5">
-                          <Sparkles className="w-3.5 h-3.5 text-accent" />
-                          <span>View Options (Perspective &amp; Theme)</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setIsViewOptionsOpen(false)}
-                          aria-label="Close view options"
-                          className="p-1 rounded-lg text-muted hover:text-primary hover:bg-input cursor-pointer"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-
-                      {/* Perspective Selector */}
-                      <div className="space-y-1.5">
-                        <div className="text-[11px] font-mono uppercase tracking-wider text-muted font-bold">
-                          Analytical Perspective (5)
-                        </div>
-                        <div className="grid grid-cols-1 gap-1">
-                          {[
-                            {
-                              id: 'c_suite',
-                              label: 'C-Suite Executive',
-                              desc: 'Strategic revenue pacing, growth & executive directives',
-                            },
-                            {
-                              id: 'operations',
-                              label: 'Operational Velocity',
-                              desc: 'Volume throughput, delivery status & execution bottlenecks',
-                            },
-                            {
-                              id: 'growth',
-                              label: 'Growth & Commercial',
-                              desc: 'Category market shares, product rankings & conversion',
-                            },
-                            {
-                              id: 'finance',
-                              label: 'Financial Controller',
-                              desc: 'Gross margin %, cost absorption & Price-Volume-Mix',
-                            },
-                            {
-                              id: 'wallboard',
-                              label: 'Wallboard Presentation',
-                              desc: 'Fullscreen high-contrast mode for boardrooms',
-                            },
-                          ].map((p) => {
-                            const isSelected = dashboardPersona === p.id;
-                            return (
-                              <button
-                                key={p.id}
-                                type="button"
-                                data-testid={`view-option-perspective-${p.id}`}
-                                onClick={() => handlePersonaSelect(p.id as DashboardPersona)}
-                                className={`px-2.5 py-1.5 rounded-xl text-left text-xs border cursor-pointer flex items-center justify-between gap-2 ${
-                                  isSelected
-                                    ? 'bg-accent text-on-accent border-subtle font-bold'
-                                    : 'bg-input hover:bg-elevated text-primary border-subtle'
-                                }`}
-                              >
-                                <div className="min-w-0">
-                                  <div className="font-semibold">{p.label}</div>
-                                  <div
-                                    className={`text-[10px] truncate ${
-                                      isSelected ? 'text-on-accent/90' : 'text-secondary'
-                                    }`}
-                                  >
-                                    {p.desc}
-                                  </div>
-                                </div>
-                                {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {/* Theme Selector */}
-                      <div className="space-y-1.5">
-                        <div className="text-[11px] font-mono uppercase tracking-wider text-muted font-bold">
-                          Chart Palette Theme (5)
-                        </div>
-                        <div className="grid grid-cols-3 gap-1.5">
-                          {[
-                            { id: 'cyber_emerald', label: 'Azure Blue' },
-                            { id: 'wall_street', label: 'Wall St' },
-                            { id: 'power_bi', label: 'Power BI' },
-                            { id: 'sunset_royal', label: 'Royal' },
-                            { id: 'nordic_light', label: 'Frost' },
-                          ].map((thm) => {
-                            const isSelected = visualTheme === thm.id;
-                            return (
-                              <button
-                                key={thm.id}
-                                type="button"
-                                data-testid={`view-option-theme-${thm.id}`}
-                                onClick={() => {
-                                  handleSetVisualTheme(thm.id as DashboardVisualTheme);
-                                }}
-                                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer text-center ${
-                                  isSelected
-                                    ? 'bg-accent text-on-accent border-subtle font-bold'
-                                    : 'bg-input hover:bg-elevated text-primary border-subtle'
-                                }`}
-                              >
-                                {thm.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {/* Live Mini Preview Card inside View Options Popover */}
-                      <div
-                        data-testid="exec-view-options-preview"
-                        className="p-2.5 rounded-xl bg-input border border-subtle space-y-1.5"
-                      >
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="font-mono text-muted">Live Theme Preview</span>
-                          <span className="font-semibold text-primary">
-                            {activeThemeConfig.name} · {dashboardPersona.replace('_', ' ').toUpperCase()}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          {activeThemeConfig.barColors.slice(0, 5).map((hex: string, i: number) => (
-                            <span
-                              key={i}
-                              className="h-4 flex-1 rounded-md border border-subtle"
-                              style={{ backgroundColor: hex }}
-                              title={hex}
-                            />
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Section 2.7: Reset layout item */}
-                      <div className="pt-2 border-t border-subtle flex items-center justify-between">
-                        <button
-                          type="button"
-                          data-testid="view-option-reset-layout"
-                          onClick={() => {
-                            handlePersonaSelect('c_suite');
-                            handleSetVisualTheme('cyber_emerald');
-                            resetKpisToDefault();
-                            setActiveTab('overview');
-                            setIsViewOptionsOpen(false);
-                          }}
-                          className="w-full px-3 py-2 rounded-xl bg-input hover:bg-elevated border border-subtle text-xs font-semibold text-primary flex items-center justify-center gap-1.5 cursor-pointer"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5 text-accent" />
-                          <span>Reset layout</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
                 </div>
 
                 {/* More options collapse toggle (reveals Logo, Scope, By, Rename, Filters & Slicers, shortcut chips, Business Health & sub-view tabs) */}
@@ -1389,67 +1335,266 @@ export const ExecutiveDashboard: React.FC = () => {
         </div>
       </section>
 
-      {/* 2. SECTION 2.4 & 2.7: 4 EXECUTIVE KPI CARDS ("Key numbers") */}
-      <section className="space-y-1">
-        <div className="hidden sm:flex items-center justify-between px-1 gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <span
-              data-testid="exec-key-numbers-heading"
-              title="Executive Performance Telemetry"
-              className="font-heading tracking-wide text-secondary font-bold text-xs shrink-0 cursor-help"
-            >
-              Key numbers
-            </span>
-            <span className="text-xs text-accent hidden xl:inline font-mono truncate">
-              (Click pencil on any card to change heading &amp; calculation)
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={resetKpisToDefault}
-            className="text-xs text-secondary hover:text-accent flex items-center gap-1 font-mono transition-colors px-2 py-0.5 rounded hover:bg-input cursor-pointer shrink-0"
-            title="Reset all cards to automatic engine calculations"
+      {/* 1B. VIEW OPTIONS RIGHT-SIDE DRAWER (Bottom Sheet at <= 768px) WITH SOLID SURFACE & SCRIM */}
+      {isViewOptionsOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            data-testid="exec-view-options-layer"
+            style={{ zIndex: 'var(--z-drawer, 30)' }}
+            className="fixed inset-0 z-layer-drawer flex justify-end items-end md:items-stretch"
           >
-            <RotateCcw className="w-3 h-3 text-accent" />
-            <span>Reset<span className="hidden sm:inline"> Auto Metrics</span></span>
-          </button>
+          {/* Dimmed Scrim — blocks background hover and closes drawer on click */}
+          <div
+            data-testid="exec-view-options-scrim"
+            aria-hidden="true"
+            onClick={() => {
+              setIsViewOptionsOpen(false);
+              viewOptionsTriggerRef.current?.focus();
+            }}
+            className="fixed inset-0 bg-black/55 cursor-pointer"
+          />
+
+          {/* Solid Drawer Panel (right-side drawer on desktop >768px, bottom sheet at <=768px) */}
+          <div
+            ref={viewOptionsDrawerRef}
+            data-testid="exec-view-options-popover"
+            role="dialog"
+            aria-modal="true"
+            aria-label="View options"
+            tabIndex={-1}
+            style={{
+              backgroundColor: 'var(--bg-card)',
+              borderColor: 'var(--border-subtle)',
+              boxShadow: 'var(--elevation-3)',
+            }}
+            className="exec-view-drawer-panel relative z-10 w-full md:w-96 max-h-[88vh] md:max-h-none md:h-full overflow-y-auto border-t md:border-t-0 md:border-l rounded-t-2xl md:rounded-none p-4 md:p-5 text-primary flex flex-col justify-between gap-3.5 md:gap-5"
+          >
+            <div className="space-y-3.5 md:space-y-5">
+              {/* Drawer Header */}
+              <div className="flex items-center justify-between pb-2.5 md:pb-3 border-b border-subtle">
+                <h2 className="text-base font-heading font-semibold text-primary">
+                  View options
+                </h2>
+                <button
+                  ref={viewOptionsCloseBtnRef}
+                  type="button"
+                  data-testid="exec-view-options-close"
+                  onClick={() => {
+                    setIsViewOptionsOpen(false);
+                    viewOptionsTriggerRef.current?.focus();
+                  }}
+                  aria-label="Close view options"
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-secondary hover:text-primary bg-input hover:bg-elevated border border-subtle inline-flex items-center gap-1.5 cursor-pointer focus-visible:outline-2 focus-visible:outline-accent"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Close</span>
+                </button>
+              </div>
+
+              {/* Section 1: Layout */}
+              <div className="space-y-2">
+                <h3 className="text-xs font-semibold text-secondary">
+                  Layout
+                </h3>
+                <div className="grid grid-cols-1 gap-1.5">
+                  {[
+                    {
+                      id: 'c_suite',
+                      label: 'C-Suite Executive',
+                      desc: 'Top-line revenue pacing, growth, and executive summary',
+                    },
+                    {
+                      id: 'operations',
+                      label: 'Operational Velocity',
+                      desc: 'Volume throughput, delivery status, and execution flow',
+                    },
+                    {
+                      id: 'growth',
+                      label: 'Growth & Commercial',
+                      desc: 'Market share, segment rankings, and conversion',
+                    },
+                    {
+                      id: 'finance',
+                      label: 'Financial Controller',
+                      desc: 'Gross margin, cost absorption, and price-volume-mix',
+                    },
+                  ].map((p) => {
+                    const isSelected = dashboardPersona === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        data-testid={`view-option-perspective-${p.id}`}
+                        onClick={() => handlePersonaSelect(p.id as DashboardPersona)}
+                        className={`px-3 py-2 rounded-lg text-left text-xs border cursor-pointer flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-accent ${
+                          isSelected
+                            ? 'bg-accent text-on-accent border-subtle font-semibold'
+                            : 'bg-input hover:bg-elevated text-primary border-subtle'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold">{p.label}</div>
+                          <div
+                            className={`text-xs truncate ${
+                              isSelected ? 'text-on-accent' : 'text-secondary'
+                            }`}
+                          >
+                            {p.desc}
+                          </div>
+                        </div>
+                        {isSelected && <Check className="w-4 h-4 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Section 2: Colours */}
+              <div className="space-y-2">
+                <h3 className="text-xs font-semibold text-secondary">
+                  Colours
+                </h3>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                  {[
+                    { id: 'cyber_emerald', label: 'Azure' },
+                    { id: 'wall_street', label: 'Wall Street' },
+                    { id: 'power_bi', label: 'Classic blue' },
+                    { id: 'sunset_royal', label: 'Royal' },
+                    { id: 'nordic_light', label: 'Frost' },
+                  ].map((thm) => {
+                    const isSelected = visualTheme === thm.id;
+                    return (
+                      <button
+                        key={thm.id}
+                        type="button"
+                        data-testid={`view-option-theme-${thm.id}`}
+                        onClick={() => {
+                          handleSetVisualTheme(thm.id as DashboardVisualTheme);
+                        }}
+                        className={`px-2.5 py-2 rounded-lg text-xs font-medium border cursor-pointer text-center focus-visible:outline-2 focus-visible:outline-accent ${
+                          isSelected
+                            ? 'bg-accent text-on-accent border-subtle font-semibold'
+                            : 'bg-input hover:bg-elevated text-primary border-subtle'
+                        }`}
+                      >
+                        {thm.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Quiet palette swatch bar */}
+                <div
+                  data-testid="exec-view-options-preview"
+                  className="p-2.5 rounded-lg bg-input border border-subtle space-y-1.5"
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-secondary">Active palette</span>
+                    <span className="font-semibold text-primary">
+                      {activeThemeConfig.name}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {activeThemeConfig.barColors.slice(0, 5).map((hex: string, i: number) => (
+                      <span
+                        key={i}
+                        className="h-3.5 flex-1 rounded border border-subtle"
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Section 3: Presenting */}
+              <div className="space-y-2">
+                <h3 className="text-xs font-semibold text-secondary">
+                  Presenting
+                </h3>
+                <button
+                  type="button"
+                  data-testid="view-option-perspective-wallboard"
+                  onClick={() => {
+                    setIsViewOptionsOpen(false);
+                    handlePersonaSelect('wallboard');
+                  }}
+                  className="w-full px-3 py-2.5 rounded-lg text-left text-xs border border-subtle bg-input hover:bg-elevated text-primary cursor-pointer flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-accent"
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold">Wallboard presentation</div>
+                    <div className="text-xs text-secondary truncate">
+                      Open fullscreen view for boardroom displays
+                    </div>
+                  </div>
+                  <Tv className="w-4 h-4 text-secondary shrink-0" />
+                </button>
+              </div>
+            </div>
+
+            {/* Footer: Reset layout as a quiet text button */}
+            <div className="pt-3 border-t border-subtle flex items-center justify-between">
+              <button
+                type="button"
+                data-testid="view-option-reset-layout"
+                onClick={() => {
+                  handlePersonaSelect('c_suite');
+                  handleSetVisualTheme('cyber_emerald');
+                  resetKpisToDefault();
+                  setActiveTab('overview');
+                  setIsViewOptionsOpen(false);
+                  viewOptionsTriggerRef.current?.focus();
+                }}
+                className="text-xs font-medium text-secondary hover:text-primary inline-flex items-center gap-1.5 py-1 px-1.5 rounded hover:bg-input cursor-pointer focus-visible:outline-2 focus-visible:outline-accent"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset layout</span>
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* 2. SECTION 2.4 & 2.7: 4 EXECUTIVE KPI CARDS ("Key numbers") */}
+      <section className="space-y-1.5">
+        <div className="flex items-center justify-between px-1 gap-2">
+          <span
+            data-testid="exec-key-numbers-heading"
+            className="font-heading text-secondary font-semibold text-xs shrink-0"
+          >
+            Key numbers
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="exec-key-numbers-edit-toggle"
+              aria-pressed={isKpiEditMode}
+              onClick={() => setIsKpiEditMode((prev) => !prev)}
+              className={`text-xs flex items-center gap-1 transition-colors px-2 py-0.5 rounded cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-accent ${
+                isKpiEditMode
+                  ? 'bg-accent text-on-accent font-semibold'
+                  : 'text-secondary hover:text-primary hover:bg-input'
+              }`}
+              title="Toggle edit mode for KPI cards"
+            >
+              <Pencil className="w-3 h-3" />
+              <span>{isKpiEditMode ? 'Done' : 'Edit'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={resetKpisToDefault}
+              className="text-xs text-secondary hover:text-primary flex items-center gap-1 transition-colors px-2 py-0.5 rounded hover:bg-input cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-accent"
+              title="Reset all cards to automatic calculations"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset</span>
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4">
           {displayKpis.map((kpi, kIdx) => {
-            const statusTheme =
-              kpi.status === 'Above Target'
-                ? {
-                    text: 'text-accent',
-                    bg: 'bg-accent-soft',
-                    dot: 'bg-accent',
-                    border: 'border-subtle',
-                    stroke: 'var(--chart-1)',
-                  }
-                : kpi.status === 'At Risk'
-                ? {
-                    text: 'text-danger',
-                    bg: 'bg-elevated',
-                    dot: 'bg-danger',
-                    border: 'border-subtle',
-                    stroke: 'var(--danger)',
-                  }
-                : kpi.status === 'Below Target'
-                ? {
-                    text: 'text-warning',
-                    bg: 'bg-elevated',
-                    dot: 'bg-warning',
-                    border: 'border-subtle',
-                    stroke: 'var(--chart-4)',
-                  }
-                : {
-                    text: 'text-accent',
-                    bg: 'bg-accent-soft',
-                    dot: 'bg-accent',
-                    border: 'border-subtle',
-                    stroke: 'var(--accent)',
-                  };
-
             const filteredKpi = computeFilteredKpi(kpi);
             const rawDelta =
               typeof kpi.changePercent === 'number' && Number.isFinite(kpi.changePercent)
@@ -1462,208 +1607,276 @@ export const ExecutiveDashboard: React.FC = () => {
               )
                 ? 'down'
                 : 'up');
-            const absDelta = rawDelta !== null ? Math.abs(rawDelta) : 0;
-            const deltaDirection: 'up' | 'down' | 'flat' =
-              rawDelta === null ? 'flat' : rawDelta > 0 ? 'up' : rawDelta < 0 ? 'down' : 'flat';
-            const deltaTextLabel =
-              deltaDirection === 'up'
-                ? `up ${absDelta.toFixed(1)}%`
-                : deltaDirection === 'down'
-                ? `down ${absDelta.toFixed(1)}%`
-                : 'flat 0.0%';
-            const isNeutralDelta = rawDelta === null || absDelta < 0.5;
-            const isFavorableDelta =
-              !isNeutralDelta &&
-              ((goodDirection === 'up' && (rawDelta ?? 0) > 0) ||
-                (goodDirection === 'down' && (rawDelta ?? 0) < 0));
-            const cleanSourceLabel = (kpi.sourceColumn || 'metric').replace(/_/g, ' ');
 
-            // Micro sparkline path generator
-            const sparklinePaths = [
-              'M 0 28 Q 20 8 38 22 T 68 12 T 85 24 T 100 10',
-              'M 0 14 Q 25 30 45 16 T 75 28 T 100 18',
-              'M 0 32 Q 22 18 42 12 T 72 26 T 100 8',
-              'M 0 20 Q 20 32 50 14 T 80 20 T 100 12',
-            ];
-            const sparkPath = sparklinePaths[kIdx % sparklinePaths.length];
+            const deltaEv = evaluateKpiDelta(rawDelta, goodDirection);
+            const deltaDirection = deltaEv.direction;
+            const deltaTextLabel = deltaEv.textLabel;
+            const isNeutralDelta = deltaEv.isNeutral;
+            const isFavorableDelta = deltaEv.isFavorable === true;
+
+            // Real source resolution: show single column or composite formula inputs
+            const sourceCols =
+              kpi.sourceColumns && kpi.sourceColumns.length > 0
+                ? kpi.sourceColumns
+                : kpi.sourceColumn && kpi.sourceColumn !== '*'
+                ? kpi.sourceColumn.split(/\s*[,/-]\s*/).filter(Boolean)
+                : [];
+            const isComposite =
+              Boolean(kpi.isCompositeSource) || sourceCols.length > 1;
+            const sourceCardLabel =
+              sourceCols.length === 0
+                ? kpi.calculation || 'All records'
+                : isComposite
+                ? `Cols: ${sourceCols.join(', ')}`
+                : `Col: ${sourceCols[0]}`;
+
+            // Real time-series sparkline path (only rendered when >= 3 distinct periods exist)
+            const sparkPoints = Array.isArray(kpi.sparkline) ? kpi.sparkline : [];
+            const hasValidSparkline = sparkPoints.length >= 3;
+            let realSparkPath = '';
+            if (hasValidSparkline) {
+              const sMin = safeMin(sparkPoints, 0);
+              const sMax = safeMax(sparkPoints, 0);
+              const sRange = sMax - sMin;
+              const coords = sparkPoints.map((val, idx) => {
+                const x = (idx / Math.max(1, sparkPoints.length - 1)) * 100;
+                const y =
+                  sRange > 1e-9
+                    ? 34 - ((val - sMin) / sRange) * 26
+                    : 20;
+                return `${idx === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`;
+              });
+              realSparkPath = coords.join(' ');
+            }
+
+            const sparkStroke = isNeutralDelta
+              ? 'var(--text-secondary)'
+              : isFavorableDelta
+              ? 'var(--success)'
+              : 'var(--danger)';
+
+            // Tooltip placement: place beside card (right for left column cards, left for right column cards)
+            const tooltipSide: 'right' | 'left' = kIdx % 2 === 0 ? 'right' : 'left';
+
+            const hasPeriodBasis =
+              kpi.formattedPreviousValue !== undefined &&
+              kpi.formattedCurrentPeriodValue !== undefined;
+
+            const tooltipContent = (
+              <div className="space-y-1.5">
+                <p className="text-secondary">{kpi.definition}</p>
+                <div className="text-[11px] font-mono text-primary bg-elevated px-2 py-1 rounded border border-subtle">
+                  {kpi.calculation || sourceCardLabel}
+                </div>
+                {rawDelta !== null && (
+                  <div className="text-[11px] text-secondary">
+                    <span className="font-semibold text-primary">
+                      Change: {deltaEv.exactTextLabel}
+                    </span>
+                    {hasPeriodBasis && (
+                      <div className="mt-0.5 text-secondary tabular-nums">
+                        {kpi.previousPeriodLabel || 'Prior'}: {kpi.formattedPreviousValue} →{' '}
+                        {kpi.currentPeriodLabel || 'Current'}: {kpi.formattedCurrentPeriodValue}
+                      </div>
+                    )}
+                  </div>
+                )}
+                <div className="pt-1 border-t border-subtle flex items-center justify-between text-[11px] font-medium text-secondary">
+                  <span>See details</span>
+                  <span>Edit name or formula</span>
+                </div>
+              </div>
+            );
 
             return (
-              <Tooltip
+              <div
                 key={kpi.id || kIdx}
-                side="bottom"
-                title={kpi.name}
-                tag={kpi.unit || 'Metric'}
-                content={`${kpi.definition} · Source: ${kpi.traceableSource}. Click anywhere to see details. Click pencil icon to customize heading & calculation.`}
+                data-testid={`exec-kpi-card-${kpi.id}`}
+                onClick={() => {
+                  if (isKpiEditMode) {
+                    setEditingKpi(kpi);
+                    return;
+                  }
+                  openDrillThrough({
+                    title: kpi.name,
+                    subtitle: kpi.definition,
+                    kpi,
+                    sourceContext: 'kpi_card',
+                  });
+                }}
+                style={{ borderRadius: 'var(--radius-lg)' }}
+                className="depth-card glass-card p-3 sm:p-4 flex flex-col justify-between relative group cursor-pointer select-none card-3d h-full min-w-0 transition-all duration-200 hover:border-strong"
               >
-                <div
-                  data-testid={`exec-kpi-card-${kpi.id}`}
-                  onClick={() => {
-                    openDrillThrough({
-                      title: kpi.name,
-                      subtitle: kpi.definition,
-                      kpi,
-                      sourceContext: 'kpi_card',
-                    });
-                  }}
-                  className="depth-card glass-card rounded-[24px] p-2 sm:p-4 xl:p-5 flex flex-col justify-between relative group cursor-pointer select-none card-3d h-full min-w-0 transition-all duration-200 hover:-translate-y-1 hover:border-strong"
-                >
-                  <div className="flex flex-nowrap items-start justify-between gap-1.5 min-w-0">
-                    <div className="flex flex-nowrap items-start justify-between gap-1 min-w-0 flex-1">
-                      <span
-                        data-testid={`exec-kpi-label-${kpi.id}`}
-                        className="font-sans text-[11px] sm:text-xs font-bold leading-tight line-clamp-2 [word-break:normal] [overflow-wrap:normal] text-secondary group-hover:text-primary transition-colors min-w-0 flex-1"
-                        title={kpi.name}
-                      >
-                        {kpi.name}
-                      </span>
+                <div className="flex flex-nowrap items-start justify-between gap-1.5 min-w-0">
+                  <span
+                    data-testid={`exec-kpi-label-${kpi.id}`}
+                    className="font-sans text-xs font-semibold leading-tight line-clamp-2 text-secondary group-hover:text-primary transition-colors min-w-0 flex-1"
+                    title={kpi.name}
+                  >
+                    {kpi.name}
+                  </span>
+
+                  <div
+                    className="flex items-center gap-1 shrink-0"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {/* Info icon opens KPI tooltip beside the card (never from whole card hover) */}
+                    <Tooltip
+                      side={tooltipSide}
+                      title={kpi.name}
+                      tag={kpi.unit && kpi.unit !== 'count' ? kpi.unit : undefined}
+                      className="w-auto"
+                      disabled={isViewOptionsOpen || Boolean(editingKpi)}
+                      content={tooltipContent}
+                    >
                       <button
                         type="button"
-                        data-testid={`exec-kpi-edit-${kpi.id}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setEditingKpi(kpi);
-                        }}
-                        className="!min-w-[22px] !min-h-[22px] w-5 h-5 sm:w-6 sm:h-6 p-0.5 rounded inline-flex items-center justify-center transition-colors shrink-0 group-hover:opacity-100 opacity-75 hover:bg-input text-secondary hover:text-accent"
-                        title="Customize heading, column & calculation formula"
+                        data-testid={`exec-kpi-info-${kpi.id}`}
+                        aria-label={`About ${kpi.name}`}
+                        onClick={(e) => e.stopPropagation()}
+                        className="!min-w-[24px] !min-h-[24px] w-6 h-6 p-0.5 rounded-md inline-flex items-center justify-center transition-colors text-secondary hover:text-primary hover:bg-input focus-visible:outline-2 focus-visible:outline-accent cursor-help"
                       >
-                        <Pencil className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                        <HelpCircle className="w-3.5 h-3.5 shrink-0" />
                       </button>
-                    </div>
-                    <span
-                      title={`Status: ${kpi.status}`}
-                      className="hidden xl:flex w-6 h-6 rounded-lg bg-accent-soft border border-subtle text-accent items-center justify-center shrink-0 relative"
+                    </Tooltip>
+
+                    <button
+                      type="button"
+                      data-testid={`exec-kpi-edit-${kpi.id}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditingKpi(kpi);
+                      }}
+                      aria-label={`Edit ${kpi.name} name or formula`}
+                      className={`!min-w-[24px] !min-h-[24px] w-6 h-6 p-0.5 rounded-md inline-flex items-center justify-center transition-colors shrink-0 hover:bg-input focus-visible:outline-2 focus-visible:outline-accent ${
+                        isKpiEditMode
+                          ? 'text-accent bg-accent-soft opacity-100'
+                          : 'text-secondary hover:text-primary opacity-75 group-hover:opacity-100'
+                      }`}
+                      title="Edit name or formula"
                     >
-                      <Activity className="w-3 h-3" />
-                      <span className={`w-1.5 h-1.5 rounded-full ${statusTheme.dot} absolute -top-0.5 -right-0.5`} />
-                    </span>
+                      <Pencil className="w-3.5 h-3.5 shrink-0" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Full-width KPI Value + Delta + Real Time-Series Sparkline */}
+                <div className="my-2 flex flex-col gap-1.5 min-w-0 w-full">
+                  <div className="flex flex-col min-w-0 w-full">
+                    <div className="flex items-baseline gap-1.5 flex-wrap w-full min-w-0">
+                      <span
+                        data-testid={`exec-kpi-value-${kpi.id}`}
+                        className="font-metric-display text-lg sm:text-xl xl:text-2xl font-bold tracking-tight leading-none whitespace-nowrap tabular-nums text-primary"
+                        title={filteredKpi.formatted}
+                      >
+                        {filteredKpi.formatted}
+                      </span>
+                      {filteredKpi.isFiltered && (
+                        <span className="text-[11px] px-1.5 py-0.5 rounded bg-elevated text-secondary font-medium border border-subtle">
+                          Filtered
+                        </span>
+                      )}
+                    </div>
+                    {filteredKpi.isFiltered && (
+                      <div className="text-xs font-mono text-secondary mt-0.5">
+                        of {kpi.formattedValue} total
+                      </div>
+                    )}
                   </div>
 
-                  {/* Full-width KPI Value + Delta + Stacked Sparkline so the value is never truncated at 1024-1440px */}
-                  <div className="my-1 sm:my-2.5 flex flex-col gap-1.5 min-w-0 w-full">
-                    <div className="flex flex-col min-w-0 w-full">
-                      <div className="flex items-baseline gap-1.5 flex-wrap w-full min-w-0">
+                  <div className="flex items-center justify-between gap-2 w-full min-w-0">
+                    <div
+                      data-testid={`exec-kpi-delta-${kpi.id}`}
+                      data-direction={deltaDirection}
+                      data-favorable={
+                        isNeutralDelta ? 'neutral' : isFavorableDelta ? 'true' : 'false'
+                      }
+                      title={
+                        rawDelta !== null
+                          ? `${deltaEv.exactTextLabel}${
+                              hasPeriodBasis
+                                ? ` (${kpi.previousPeriodLabel || 'Prior'}: ${kpi.formattedPreviousValue} → ${kpi.currentPeriodLabel || 'Current'}: ${kpi.formattedCurrentPeriodValue})`
+                                : ''
+                            }`
+                          : undefined
+                      }
+                      className="flex items-center gap-1 text-xs font-mono shrink-0"
+                    >
+                      {rawDelta !== null ? (
                         <span
-                          data-testid={`exec-kpi-value-${kpi.id}`}
-                          className="font-metric-display text-lg sm:text-xl xl:text-2xl 2xl:text-metric-display font-extrabold tracking-tight leading-none whitespace-nowrap tabular-nums text-primary"
-                          title={filteredKpi.formatted}
+                          className={`inline-flex items-center gap-1 font-semibold tabular-nums px-1.5 py-0.5 rounded-md border border-subtle bg-elevated whitespace-nowrap ${
+                            isNeutralDelta
+                              ? 'text-secondary'
+                              : isFavorableDelta
+                              ? 'text-success'
+                              : 'text-danger'
+                          }`}
                         >
-                          {filteredKpi.formatted}
+                          {deltaDirection === 'up' ? (
+                            <ArrowUp
+                              className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[2.2] shrink-0"
+                              aria-hidden="true"
+                            />
+                          ) : deltaDirection === 'down' ? (
+                            <ArrowDown
+                              className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[2.2] shrink-0"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Minus
+                              className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[2.2] shrink-0"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span>{deltaTextLabel}</span>
                         </span>
-                        {filteredKpi.isFiltered && (
-                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-accent-soft text-accent font-bold border border-subtle">
-                            Filtered
-                          </span>
-                        )}
-                      </div>
-                      {filteredKpi.isFiltered && (
-                        <div className="text-[11px] font-mono text-secondary mt-0.5">
-                          of {kpi.formattedValue} total
-                        </div>
+                      ) : (
+                        <span className="text-xs font-mono text-secondary">
+                          {kpi.aggregation.toUpperCase()}
+                        </span>
                       )}
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 w-full min-w-0">
+                    {/* Real Per-KPI Time-Series Sparkline (hidden if fewer than 3 periods exist) */}
+                    {hasValidSparkline && (
                       <div
-                        data-testid={`exec-kpi-delta-${kpi.id}`}
-                        data-direction={deltaDirection}
-                        data-favorable={
-                          isNeutralDelta ? 'neutral' : isFavorableDelta ? 'true' : 'false'
-                        }
-                        className="flex items-center gap-1 text-[11px] sm:text-xs font-mono shrink-0"
+                        data-testid={`exec-kpi-sparkline-${kpi.id}`}
+                        className="hidden xl:block w-16 2xl:w-20 h-6 2xl:h-7 shrink-0"
                       >
-                        {rawDelta !== null ? (
-                          <span
-                            className={`inline-flex items-center gap-1 font-bold tabular-nums px-1.5 py-0.5 rounded-md border border-subtle bg-elevated whitespace-nowrap ${
-                              isNeutralDelta
-                                ? 'text-secondary'
-                                : isFavorableDelta
-                                ? 'text-success'
-                                : 'text-danger'
-                            }`}
-                          >
-                            {deltaDirection === 'up' ? (
-                              <ArrowUp
-                                className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[2.5] shrink-0"
-                                aria-hidden="true"
-                              />
-                            ) : deltaDirection === 'down' ? (
-                              <ArrowDown
-                                className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[2.5] shrink-0"
-                                aria-hidden="true"
-                              />
-                            ) : (
-                              <Minus
-                                className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[2.5] shrink-0"
-                                aria-hidden="true"
-                              />
-                            )}
-                            <span>{deltaTextLabel}</span>
-                          </span>
-                        ) : (
-                          <span className="text-[11px] font-mono text-secondary">
-                            Formula: {kpi.aggregation.toUpperCase()}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Micro Sparkline SVG stacked beside delta below the full-width value (xl+ where card width fits both) */}
-                      <div className="hidden xl:block w-16 2xl:w-20 h-6 2xl:h-7 shrink-0">
                         <svg
                           className="w-full h-full fill-none stroke-2 overflow-visible"
                           viewBox="0 0 100 40"
                         >
-                          <defs>
-                            <filter
-                              id={`spark-shadow-${kpi.id}`}
-                              x="-20%"
-                              y="-20%"
-                              width="140%"
-                              height="150%"
-                            >
-                              <feDropShadow
-                                dx="0"
-                                dy="2"
-                                stdDeviation="1.5"
-                                floodColor="var(--bg-app)"
-                                floodOpacity="0.45"
-                              />
-                            </filter>
-                          </defs>
                           <path
-                            d={sparkPath}
-                            stroke={statusTheme.stroke}
-                            strokeWidth="2.2"
+                            d={realSparkPath}
+                            stroke={sparkStroke}
+                            strokeWidth="2"
                             strokeLinecap="round"
-                            filter={`url(#spark-shadow-${kpi.id})`}
-                          />
-                          <path
-                            className="fill-current stroke-none opacity-20"
-                            d={`${sparkPath} L 100 40 L 0 40 Z`}
-                            style={{ color: statusTheme.stroke }}
+                            strokeLinejoin="round"
                           />
                         </svg>
                       </div>
-                    </div>
-                  </div>
-
-                  <div className="pt-1 sm:pt-2 border-t border-subtle flex flex-row sm:flex-col items-center sm:items-start justify-between sm:justify-start gap-1 text-[11px] sm:text-xs font-mono text-secondary min-w-0">
-                    <span
-                      data-testid={`exec-kpi-source-${kpi.id}`}
-                      className="min-w-0 max-w-full truncate leading-snug"
-                      title={`Source: ${kpi.traceableSource} · ${kpi.calculation || kpi.definition}`}
-                    >
-                      Col: {cleanSourceLabel}
-                    </span>
-                    <span
-                      className={`${statusTheme.text} hover:underline inline-flex items-center gap-1 font-semibold shrink-0 cursor-pointer`}
-                      title={`Drill down — Scope: ${kpi.period || 'Audited Scope'}`}
-                    >
-                      <span className="hidden sm:inline">See details</span>
-                      <ExternalLink className="w-3 h-3 shrink-0" />
-                    </span>
+                    )}
                   </div>
                 </div>
-              </Tooltip>
+
+                <div className="pt-1.5 border-t border-subtle flex flex-row sm:flex-col items-center sm:items-start justify-between sm:justify-start gap-1 text-xs font-mono text-secondary min-w-0">
+                  <span
+                    data-testid={`exec-kpi-source-${kpi.id}`}
+                    className="min-w-0 max-w-full truncate leading-snug"
+                    title={`Formula: ${kpi.calculation || kpi.definition}`}
+                  >
+                    {sourceCardLabel}
+                  </span>
+                  <span
+                    className="text-secondary group-hover:text-primary inline-flex items-center gap-1 font-sans font-medium shrink-0 cursor-pointer"
+                    title="See details"
+                  >
+                    <span className="hidden sm:inline">See details</span>
+                    <ExternalLink className="w-3 h-3 shrink-0" />
+                  </span>
+                </div>
+              </div>
             );
           })}
         </div>
@@ -1695,8 +1908,13 @@ export const ExecutiveDashboard: React.FC = () => {
                           <Activity className="w-4 h-4 text-accent" />
                         </div>
                         <div>
-                          <h3 className="font-headline-sm text-headline-sm text-primary font-bold tracking-tight">
-                            Revenue &amp; Performance Trend
+                          <h3
+                            data-testid="exec-hero-trend-title"
+                            className="font-headline-sm text-headline-sm text-primary font-bold tracking-tight"
+                          >
+                            {selectedTrendMetric
+                              ? `${selectedTrendMetric.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ')} Trend`
+                              : 'Performance Trend'}
                           </h3>
                           <p className="text-[11px] font-mono text-secondary">
                             {trendGranularity === 'auto' ? 'Auto-Aggregated Trajectory' : trendGranularity === 'monthly' ? 'Monthly Calendar Rollup' : trendGranularity === 'smooth' ? 'Gaussian Trendline' : trendGranularity === 'weekly' ? 'Weekly Interval Rollup' : 'Raw Granular Telemetry'}

@@ -53,6 +53,8 @@ export interface ChartStudioVisualProps {
   endDateCol?: string;
   progressCol?: string;
   targetValue?: number;
+  targetSource?: 'user' | 'column' | 'pack' | null;
+  packName?: string;
   favorableDirection?: 'up' | 'down';
   prevPeriodDeltaPct?: number | null;
   onSetTargetRequest?: () => void;
@@ -108,6 +110,8 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
   endDateCol,
   progressCol,
   targetValue,
+  targetSource = null,
+  packName,
   favorableDirection = 'up',
   prevPeriodDeltaPct = null,
   onSetTargetRequest,
@@ -1225,6 +1229,7 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
       actualValue: currentTotal,
       favorableDirection,
       packTarget: typeof targetValue === 'number' && targetValue > 0 ? targetValue : null,
+      explicitTargetSource: targetSource,
       prevPeriodDeltaPct: computedPeriodDelta,
       comparisonMode: 'prev_period',
     });
@@ -1236,6 +1241,11 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
     const attainmentPct = unifiedGauge.attainmentPct ?? 0;
     const statusColor = unifiedGauge.statusColorToken;
     const statusText = unifiedGauge.statusLabel;
+    const targetSourceLabel = unifiedGauge.targetSourceLabel || 'Target';
+    const isPackBenchmark = unifiedGauge.targetSource === 'pack';
+    const packBenchmarkTooltip = isPackBenchmark
+      ? `Default benchmark for the ${packName || 'Financial & FP&A'} template. Set your own target to replace it.`
+      : undefined;
     const gaugeTitle = title || `${metricCol} Target Attainment`;
 
     return (
@@ -1258,8 +1268,14 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
               className="text-xs font-semibold px-2 py-0.5 rounded bg-[var(--bg-elevated)] shrink-0"
               style={{ color: statusColor }}
               data-testid="gauge-target-badge"
+              title={
+                unifiedGauge.benchmarkTooLowHint
+                  ? `${attainmentPct.toFixed(1)}% of target · ${unifiedGauge.benchmarkTooLowHint}`
+                  : `${attainmentPct.toFixed(1)}% of target`
+              }
             >
               {attainmentPct.toFixed(1)}% of target
+              {unifiedGauge.benchmarkTooLowHint ? ` · ${unifiedGauge.benchmarkTooLowHint}` : ''}
             </span>
           ) : unifiedGauge.deltaEv.hasDelta ? (
             <span
@@ -1318,10 +1334,17 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
                   {fmtCompact(currentTotal)}
                 </strong>
               </div>
-              <div className="text-[var(--text-secondary)]">
-                Target:{' '}
+              <div
+                className={`text-[var(--text-secondary)] ${isPackBenchmark ? 'opacity-80' : ''}`}
+                title={packBenchmarkTooltip}
+              >
+                {hasRealTarget ? `${targetSourceLabel}: ` : 'Target: '}
                 {hasRealTarget && unifiedGauge.targetValue !== null ? (
-                  <strong className="text-[var(--text-primary)] font-mono">
+                  <strong
+                    className={`font-mono ${
+                      isPackBenchmark ? 'text-[var(--text-secondary)]' : 'text-[var(--text-primary)]'
+                    }`}
+                  >
                     {fmtCompact(unifiedGauge.targetValue)}
                   </strong>
                 ) : onSetTargetRequest ? (
@@ -1354,9 +1377,18 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
                 {fmtCompact(currentTotal)}
               </span>
               {hasRealTarget && unifiedGauge.targetValue !== null ? (
-                <span className="text-xs text-[var(--text-secondary)]">
-                  Target:{' '}
-                  <strong className="text-[var(--text-primary)] font-mono">
+                <span
+                  className={`text-xs text-[var(--text-secondary)] ${
+                    isPackBenchmark ? 'opacity-80' : ''
+                  }`}
+                  title={packBenchmarkTooltip}
+                >
+                  {targetSourceLabel}:{' '}
+                  <strong
+                    className={`font-mono ${
+                      isPackBenchmark ? 'text-[var(--text-secondary)]' : 'text-[var(--text-primary)]'
+                    }`}
+                  >
                     {fmtCompact(unifiedGauge.targetValue)}
                   </strong>
                 </span>

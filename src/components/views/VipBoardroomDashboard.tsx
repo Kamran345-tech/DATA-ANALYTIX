@@ -467,7 +467,9 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
           dateCol,
           favorableDirection: activePack.kpis[0]?.favorableDirection || 'up',
           targetValue: primaryHeroKpiEval?.targetValue ?? null,
+          targetSourceLabel: primaryHeroKpiEval?.targetSourceLabel ?? null,
           attainmentPct: primaryHeroKpiEval?.attainmentPct ?? null,
+          benchmarkTooLowHint: primaryHeroKpiEval?.benchmarkTooLowHint ?? null,
           statusLabel: primaryHeroKpiEval?.statusLabel ?? null,
         }
       ),
@@ -605,17 +607,55 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
       doc.setTextColor(148, 163, 184);
       doc.text(narrative.headline.slice(0, 115), 40, 72);
 
-      // KPI Band
+      // KPI Band (includes real status words and target source labels)
+      const modeMap =
+        comparisonMode === 'target'
+          ? 'target'
+          : comparisonMode === 'last_year'
+          ? 'last_year'
+          : 'prev_period';
       computedKpis.slice(0, 4).forEach((k, idx) => {
+        const def = activePack.kpis.find((d) => d.id === k.id) || activePack.kpis[idx];
+        const kEval = evaluateUnifiedKpiStatus({
+          kpiId: k.id,
+          actualValue: k.value,
+          favorableDirection: def?.favorableDirection || 'up',
+          packTarget: def?.target,
+          requiredRoles: def?.requiredRoles,
+          measureType: def?.measureType,
+          rows: filteredRows,
+          roleMapping: roleMap,
+          userTargets,
+          allowMappedBudgetColumn: false,
+          prevPeriodDeltaPct: k.deltaPct,
+          priorYearDeltaPct: k.priorYearDeltaPct ?? null,
+          comparisonMode: modeMap,
+        });
         const x = 40 + idx * 192;
         doc.setFillColor(30, 41, 59);
-        doc.roundedRect(x, 95, 180, 78, 8, 8, 'F');
-        doc.setFontSize(9);
+        doc.roundedRect(x, 92, 182, 92, 8, 8, 'F');
+        doc.setFontSize(8.5);
         doc.setTextColor(148, 163, 184);
-        doc.text(k.label.slice(0, 26), x + 12, 116);
-        doc.setFontSize(18);
+        const headerLine = kEval.statusLabel
+          ? `${k.label.slice(0, 18)} · ${kEval.statusLabel}`
+          : k.label.slice(0, 26);
+        doc.text(headerLine, x + 10, 110);
+        doc.setFontSize(17);
         doc.setTextColor(248, 250, 252);
-        doc.text(String(k.formattedValue), x + 12, 144);
+        doc.text(String(k.formattedValue), x + 10, 134);
+        doc.setFontSize(8);
+        doc.setTextColor(148, 163, 184);
+        const targetLine =
+          kEval.hasTarget && kEval.targetValue !== null && kEval.attainmentPct !== null
+            ? `${kEval.targetSourceLabel || 'Target'} (${formatKpiMetric(kEval.targetValue, k.unit)}) · ${kEval.attainmentPct.toFixed(1)}%${
+                kEval.benchmarkTooLowHint ? ` · ${kEval.benchmarkTooLowHint}` : ''
+              }`
+            : 'No target set';
+        doc.text(targetLine.slice(0, 36), x + 10, 152);
+        const deltaLine = kEval.deltaEv.hasDelta
+          ? `${kEval.deltaEv.arrow} ${kEval.deltaEv.textLabel} ${kEval.comparisonSuffix}`
+          : 'Single period';
+        doc.text(deltaLine.slice(0, 36), x + 10, 168);
       });
 
       // 5-Line Executive Summary
@@ -1519,17 +1559,48 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
                 <div
                   className="space-y-1"
                   data-testid={`vip-kpi-target-progress-${kpi.id}`}
-                  title={`${attainmentPct.toFixed(1)}% of target (${formatKpiMetric(
-                    targetValue,
-                    kpi.unit
-                  )})`}
+                  title={
+                    unifiedEval.targetSource === 'pack'
+                      ? `Default benchmark for the ${activePack.name} template. Set your own target to replace it.`
+                      : `${attainmentPct.toFixed(1)}% of ${(
+                          unifiedEval.targetSourceLabel || 'Target'
+                        ).toLowerCase()} (${formatKpiMetric(targetValue, kpi.unit)})`
+                  }
                 >
-                  <div className="flex items-center justify-between text-[10px] text-[var(--text-secondary)]">
-                    <span>
-                      Target ({formatKpiMetric(targetValue, kpi.unit)})
+                  <div className="flex items-center justify-between gap-1.5 text-[10px] text-[var(--text-secondary)]">
+                    <span
+                      data-testid={`vip-kpi-target-source-${kpi.id}`}
+                      className={
+                        unifiedEval.targetSource === 'pack'
+                          ? 'opacity-80 text-[var(--text-secondary)] underline decoration-dotted underline-offset-2'
+                          : 'font-medium text-[var(--text-secondary)]'
+                      }
+                      title={
+                        unifiedEval.targetSource === 'pack'
+                          ? `Default benchmark for the ${activePack.name} template. Set your own target to replace it.`
+                          : undefined
+                      }
+                    >
+                      {unifiedEval.targetSourceLabel || 'Target'} (
+                      {formatKpiMetric(targetValue, kpi.unit)})
                     </span>
-                    <span className="font-mono font-semibold text-[var(--text-primary)]">
+                    <span
+                      data-testid={`vip-kpi-attainment-${kpi.id}`}
+                      className={`font-mono font-semibold ${
+                        unifiedEval.benchmarkTooLowHint
+                          ? 'text-[var(--warning)]'
+                          : 'text-[var(--text-primary)]'
+                      }`}
+                      title={
+                        unifiedEval.benchmarkTooLowHint
+                          ? `${attainmentPct.toFixed(1)}% attainment — ${unifiedEval.benchmarkTooLowHint}`
+                          : `${attainmentPct.toFixed(1)}% attainment`
+                      }
+                    >
                       {attainmentPct.toFixed(1)}%
+                      {unifiedEval.benchmarkTooLowHint
+                        ? ` · ${unifiedEval.benchmarkTooLowHint}`
+                        : ''}
                     </span>
                   </div>
                   <div className="w-full h-1.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
@@ -1582,9 +1653,9 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
                     data-testid={`vip-kpi-dir-arrow-${kpi.id}`}
                   >
                     {comparisonMode === 'target'
-                      ? 'Set target to compare'
+                      ? 'Set target to compare (vs target)'
                       : comparisonMode === 'last_year'
-                      ? 'No prior-year period'
+                      ? 'No prior-year period (vs last year)'
                       : 'Single period'}
                   </span>
                 )}
@@ -1689,6 +1760,8 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
             categoryCol={categoryCol}
             metricCol={primaryMetricCol}
             targetValue={primaryHeroKpiEval?.targetValue ?? undefined}
+            targetSource={primaryHeroKpiEval?.targetSource ?? null}
+            packName={activePack.name}
             favorableDirection={activePack.kpis[0]?.favorableDirection || 'up'}
             prevPeriodDeltaPct={computedKpis[0]?.deltaPct ?? null}
             onSetTargetRequest={() => {

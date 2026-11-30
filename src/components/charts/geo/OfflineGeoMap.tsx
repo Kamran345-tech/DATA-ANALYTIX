@@ -594,16 +594,16 @@ export const OfflineGeoMap: React.FC<OfflineGeoMapProps> = ({
                         (selectedRegionName === feature.name ||
                           matched?.rawLabels.includes(selectedRegionName!));
 
-                      const geoJsonPolygon: GeoJSON.Feature<GeoJSON.Polygon> = {
+                      const geoJsonMultiPolygon: GeoJSON.Feature<GeoJSON.MultiPolygon> = {
                         type: 'Feature',
                         properties: { name: feature.name },
                         geometry: {
-                          type: 'Polygon',
-                          coordinates: feature.coordinates,
+                          type: 'MultiPolygon',
+                          coordinates: feature.coordinates.map((ring) => [ring]),
                         },
                       };
 
-                      const pathD = pathGenerator(geoJsonPolygon) || '';
+                      const pathD = pathGenerator(geoJsonMultiPolygon) || '';
 
                       const fillColor =
                         mode === 'bubble'

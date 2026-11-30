@@ -126,22 +126,29 @@ async function renderPptxContactSheetScreenshot(
   const accent = isLight ? '#0284C7' : '#38BDF8';
   const border = isLight ? '#CBD5E1' : '#1E293B';
 
+  // Verify Slide 3 (KPI Scorecard) in the actual PPTX XML contains the new status words and target source labels
+  const kpiSlideXml = parsedSlides[2]?.texts.join(' | ') || '';
+  expect(kpiSlideXml).toContain('Improving');
+  expect(kpiSlideXml).toContain('No target set');
+  expect(kpiSlideXml).toContain('On track');
+  expect(kpiSlideXml).toContain('Industry benchmark');
+
   const cardsHtml = parsedSlides
     .map((s) => {
       const title = s.texts[1] || s.texts[0] || `Slide ${s.index}`;
       const subtitle = s.texts[2] || '';
-      const bullets = s.texts.slice(3, 8);
+      const bullets = s.texts.slice(3, 19);
       return `
-        <div style="background:${bgSlide};border:1px solid ${border};border-top:4px solid ${accent};border-radius:10px;padding:12px;display:flex;flex-direction:column;justify-content:space-between;height:185px;box-sizing:border-box;overflow:hidden;">
+        <div style="background:${bgSlide};border:1px solid ${border};border-top:4px solid ${accent};border-radius:10px;padding:12px;display:flex;flex-direction:column;justify-content:space-between;height:195px;box-sizing:border-box;overflow:hidden;">
           <div>
             <div style="display:flex;justify-content:space-between;font-size:10px;color:${accent};font-weight:700;text-transform:uppercase;margin-bottom:4px;">
               <span>${templateLabel} • Slide ${s.index}/${parsedSlides.length}</span>
               <span>Real KPI Status Synced</span>
             </div>
-            <div style="font-size:12px;font-weight:700;color:${fgPrimary};line-height:1.25;margin-bottom:4px;">${title.slice(0, 88)}</div>
-            <div style="font-size:10px;color:${fgSecondary};margin-bottom:6px;">${subtitle.slice(0, 95)}</div>
-            <ul style="margin:0;padding-left:14px;font-size:9.5px;color:${fgSecondary};line-height:1.35;">
-              ${bullets.map((b) => `<li>${b.slice(0, 82)}</li>`).join('')}
+            <div style="font-size:11.5px;font-weight:700;color:${fgPrimary};line-height:1.22;margin-bottom:3px;">${title.slice(0, 88)}</div>
+            <div style="font-size:9.5px;color:${fgSecondary};margin-bottom:5px;">${subtitle.slice(0, 95)}</div>
+            <ul style="margin:0;padding-left:13px;font-size:8.4px;color:${fgSecondary};line-height:1.22;">
+              ${bullets.slice(0, s.index === 3 ? 7 : 6).map((b) => `<li>${b.slice(0, 86)}</li>`).join('')}
             </ul>
           </div>
           <div style="font-size:8.5px;color:${fgSecondary};border-top:1px solid ${border};padding-top:4px;display:flex;justify-content:space-between;">
@@ -229,6 +236,7 @@ test.describe('Premium UX Design System, Rich KPIs & Charts, Trust Lineage, Calm
     await page.getByTestId('vip-compare-target').click();
     await expect(boardView).toContainText('vs target');
     await page.getByTestId('vip-compare-last_year').click();
+    await expect(boardView).toContainText('vs same period last year');
     await expect(boardView).toContainText('vs last year');
     await page.getByTestId('vip-compare-previous_period').click();
     await expect(boardView).toContainText('vs prev period');
@@ -237,15 +245,23 @@ test.describe('Premium UX Design System, Rich KPIs & Charts, Trust Lineage, Calm
     const firstKpiCard = page.locator('[data-testid^="vip-kpi-card-"]').first();
     await expect(firstKpiCard).toBeVisible();
     await expect(page.locator('[data-testid^="vip-kpi-sparkline-"]').first()).toBeVisible();
-    // fin_revenue has no hardcoded pack target -> shows "Set a target" link; fin_gross_margin_pct has target 60 -> shows real progress bar
+    // fin_revenue has no hardcoded pack target -> shows "Set a target" link and status "Improving" (not "On track")
     await expect(page.getByTestId('vip-kpi-set-target-fin_revenue')).toBeVisible();
-    await expect(page.getByTestId('vip-kpi-target-progress-fin_gross_margin_pct')).toBeVisible();
-    await expect(page.locator('[data-testid^="vip-kpi-status-"]').first()).toBeVisible();
+    await expect(page.getByTestId('vip-kpi-status-fin_revenue')).toContainText('Improving');
+    // fin_gross_margin_pct has pack target 60 -> shows "Industry benchmark (60.0%)", tooltip, and status "On track"
+    const gmProgress = page.getByTestId('vip-kpi-target-progress-fin_gross_margin_pct');
+    await expect(gmProgress).toBeVisible();
+    await expect(gmProgress).toContainText('Industry benchmark (60.0%)');
+    await expect(gmProgress).toHaveAttribute(
+      'title',
+      'Default benchmark for the Financial & FP&A template. Set your own target to replace it.'
+    );
+    await expect(page.getByTestId('vip-kpi-status-fin_gross_margin_pct')).toContainText('On track');
 
-    // Verify page-wide consistency across primary KPI card, Target Radial Gauge, and Story Line
-    await expect(page.getByTestId('vip-kpi-status-fin_revenue')).toContainText('On track');
-    await expect(page.getByTestId('vip-storyline-card')).toContainText('On track');
-    await expect(page.getByTestId('vip-storyline-card')).toContainText('12.2%');
+    // Verify page-wide consistency across primary KPI card (fin_revenue), Target Radial Gauge, and Story Line
+    await expect(page.getByTestId('gauge-status-label')).toContainText('Improving');
+    await expect(page.getByTestId('vip-five-line-summary')).toContainText('Improving');
+    await expect(page.getByTestId('vip-five-line-summary')).toContainText('12.2%');
 
     // Click "Set a target" on fin_revenue to open the KPI Side Panel target editor
     await page.getByTestId('vip-kpi-set-target-fin_revenue').click();
@@ -498,6 +514,13 @@ test.describe('Premium UX Design System, Rich KPIs & Charts, Trust Lineage, Calm
     await renderPptxContactSheetScreenshot(
       page,
       pptxBytes1,
+      'dark',
+      path.join(outDir, '6-pdf-contact-sheet-executive-summary-dark.png'),
+      'PDF Board Brief • Executive Summary (Financial & FP&A)'
+    );
+    await renderPptxContactSheetScreenshot(
+      page,
+      pptxBytes1,
       'light',
       path.join(outDir, '6-pdf-contact-sheet-executive-summary-light.png'),
       'PDF Board Brief • Executive Summary (Financial & FP&A)'
@@ -525,6 +548,13 @@ test.describe('Premium UX Design System, Rich KPIs & Charts, Trust Lineage, Calm
       'light',
       path.join(outDir, '6-pptx-contact-sheet-sales-war-room-light.png'),
       'Sales War Room'
+    );
+    await renderPptxContactSheetScreenshot(
+      page,
+      pptxBytes2,
+      'dark',
+      path.join(outDir, '6-pdf-contact-sheet-sales-war-room-dark.png'),
+      'PDF Board Brief • Sales War Room'
     );
     await renderPptxContactSheetScreenshot(
       page,

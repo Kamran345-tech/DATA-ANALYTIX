@@ -82,15 +82,27 @@ export interface PresentationSlideKpiItem {
   id: string;
   label: string;
   formattedValue: string;
+  unit?: string;
   deltaPercent?: number | null;
   goodDirection?: 'up' | 'down';
   deltaState?: 'favorable' | 'unfavorable' | 'neutral';
   deltaDirection?: 'up' | 'down' | 'flat';
   deltaTextLabel?: string;
   isFavorable?: boolean | null;
-  statusLabel?: 'On track' | 'Watch' | 'Action needed' | null;
+  statusLabel?:
+    | 'On track'
+    | 'Watch'
+    | 'Action needed'
+    | 'Improving'
+    | 'Stable'
+    | 'Declining'
+    | null;
   targetValue?: number | null;
+  targetSource?: 'user' | 'column' | 'pack' | null;
+  targetSourceLabel?: 'Your target' | 'Target column' | 'Industry benchmark' | null;
   attainmentPct?: number | null;
+  benchmarkTooLowHint?: string | null;
+  targetSummaryText?: string;
   measureType?: MeasureType;
   source?: string;
   formulaText?: string;
@@ -154,6 +166,8 @@ export interface PresentationSlideSpec {
     deltaState?: 'favorable' | 'unfavorable' | 'neutral';
     deltaDirection?: 'up' | 'down' | 'flat';
     isFavorable?: boolean | null;
+    statusLabel?: string | null;
+    targetSummaryText?: string;
   }[];
   kpis: PresentationSlideKpiItem[];
   unavailableKpis: PresentationSlideKpiItem[];
@@ -525,17 +539,27 @@ export function buildPresentationSlides(
         .map((r) => resolvedPack.detect.roleAliases[r]?.[0] || r)
         .join(', ');
 
+      const isAvail = hasData && k.status === 'available';
+      const targetSummaryText =
+        isAvail && unifiedEval.hasTarget && unifiedEval.targetValue !== null && unifiedEval.attainmentPct !== null
+          ? `${unifiedEval.targetSourceLabel || 'Target'} (${formatCompactMetric(
+              unifiedEval.targetValue,
+              k.unit
+            )}) · ${unifiedEval.attainmentPct.toFixed(1)}%${
+              unifiedEval.benchmarkTooLowHint ? ` · ${unifiedEval.benchmarkTooLowHint}` : ''
+            }`
+          : 'No target set';
+
       return {
         id: k.id,
         label: k.label,
-        formattedValue:
-          hasData && k.status === 'available'
-            ? k.formattedValue
-            : hasData
-            ? `Requires: ${missingColNames}`
-            : 'Template (No Data)',
-        deltaPercent:
-          hasData && k.status === 'available' ? k.changePercent : null,
+        unit: k.unit,
+        formattedValue: isAvail
+          ? k.formattedValue
+          : hasData
+          ? `Requires: ${missingColNames}`
+          : 'Template (No Data)',
+        deltaPercent: isAvail ? k.changePercent : null,
         goodDirection: goodDir,
         deltaState: deltaEval.state,
         deltaDirection: deltaEval.direction,
@@ -543,19 +567,19 @@ export function buildPresentationSlides(
           ? `${deltaEval.arrow} ${deltaEval.textLabel}`
           : 'Audited',
         isFavorable: deltaEval.isFavorable,
-        statusLabel:
-          hasData && k.status === 'available' ? unifiedEval.statusLabel : null,
-        targetValue:
-          hasData && k.status === 'available' ? unifiedEval.targetValue : null,
-        attainmentPct:
-          hasData && k.status === 'available' ? unifiedEval.attainmentPct : null,
+        statusLabel: isAvail ? unifiedEval.statusLabel : null,
+        targetValue: isAvail ? unifiedEval.targetValue : null,
+        targetSource: isAvail ? unifiedEval.targetSource : null,
+        targetSourceLabel: isAvail ? unifiedEval.targetSourceLabel : null,
+        attainmentPct: isAvail ? unifiedEval.attainmentPct : null,
+        benchmarkTooLowHint: isAvail ? unifiedEval.benchmarkTooLowHint : null,
+        targetSummaryText,
         measureType:
           k.measureType ||
           inferMeasureType({ columnName: k.label, unit: k.unit }),
         source: k.source || k.description,
         formulaText: k.formulaText || k.description,
-        status:
-          hasData && k.status === 'available' ? 'available' : 'unavailable',
+        status: isAvail ? 'available' : 'unavailable',
         missingColumn: missingColNames || undefined,
         hint:
           k.hint ||
@@ -580,6 +604,7 @@ export function buildPresentationSlides(
           return {
             id: k.id,
             label: k.name,
+            unit: k.unit,
             formattedValue: hasData ? k.formattedValue : 'Template (No Data)',
             deltaPercent: rawDelta,
             goodDirection: 'up',
@@ -591,7 +616,11 @@ export function buildPresentationSlides(
             isFavorable: deltaEval.isFavorable,
             statusLabel: hasData ? unifiedEval.statusLabel : null,
             targetValue: hasData ? unifiedEval.targetValue : null,
+            targetSource: hasData ? unifiedEval.targetSource : null,
+            targetSourceLabel: hasData ? unifiedEval.targetSourceLabel : null,
             attainmentPct: hasData ? unifiedEval.attainmentPct : null,
+            benchmarkTooLowHint: hasData ? unifiedEval.benchmarkTooLowHint : null,
+            targetSummaryText: 'No target set',
             measureType: inferMeasureType({
               columnName: k.name,
               aggregation:
@@ -616,6 +645,8 @@ export function buildPresentationSlides(
     deltaState: k.deltaState || 'neutral',
     deltaDirection: k.deltaDirection || 'flat',
     isFavorable: k.isFavorable ?? null,
+    statusLabel: k.statusLabel ?? null,
+    targetSummaryText: k.targetSummaryText || 'No target set',
   }));
 
   // Extract up to 5 key charts with real computed data for Slides 4-8 (Part A5, A6, A8)
@@ -1192,19 +1223,25 @@ export function buildPresentationSlides(
                 ? `Headline KPI: ${topKpi.label} is ${topKpi.formattedValue}${formatDeltaPhrase(
                     topKpi.deltaPercent,
                     topKpi.goodDirection
-                  )}.`
+                  )}${topKpi.statusLabel ? ` [${topKpi.statusLabel}]` : ''} · ${
+                    topKpi.targetSummaryText || 'No target set'
+                  }.`
                 : `Audited ${rows.length.toLocaleString()} active records.`,
               secondKpi
                 ? `Secondary KPI: ${secondKpi.label} stands at ${secondKpi.formattedValue}${formatDeltaPhrase(
                     secondKpi.deltaPercent,
                     secondKpi.goodDirection
-                  )}.`
+                  )}${secondKpi.statusLabel ? ` [${secondKpi.statusLabel}]` : ''} · ${
+                    secondKpi.targetSummaryText || 'No target set'
+                  }.`
                 : `All mapped required columns passed validation.`,
               thirdKpi
                 ? `Operating Signal: ${thirdKpi.label} recorded at ${thirdKpi.formattedValue}${formatDeltaPhrase(
                     thirdKpi.deltaPercent,
                     thirdKpi.goodDirection
-                  )}.`
+                  )}${thirdKpi.statusLabel ? ` [${thirdKpi.statusLabel}]` : ''} · ${
+                    thirdKpi.targetSummaryText || 'No target set'
+                  }.`
                 : `Schema mapping verified across ${columns.length} fields.`,
               primaryChartBars[0]
                 ? primaryMeasureType === 'additive'
@@ -1235,7 +1272,9 @@ export function buildPresentationSlides(
 
     const kpiActionTitle = fitTextToLimit(
       topKpi
-        ? `${favCount} of ${scorecardKpis.length} Active KPIs On Track, Led by ${topKpi.label} (${topKpi.formattedValue})`
+        ? `${favCount} of ${scorecardKpis.length} Active KPIs ${
+            topKpi.statusLabel || 'Improving'
+          }, Led by ${topKpi.label} (${topKpi.formattedValue})`
         : `${resolvedPack.name} — Audited KPI Scorecard (${scorecardKpis.length} Active Metrics)`,
       MAX_TITLE_CHARS
     );
@@ -1280,7 +1319,9 @@ export function buildPresentationSlides(
           .slice(0, 5)
           .map(
             (k) =>
-              `${k.label}: ${k.formattedValue} (${k.deltaTextLabel || 'Audited'})`
+              `${k.label}: ${k.formattedValue}${k.statusLabel ? ` [${k.statusLabel}]` : ''} · ${
+                k.targetSummaryText || 'No target set'
+              } (${k.deltaTextLabel || 'Audited'})`
           ),
         5,
         MAX_BULLET_CHARS
@@ -2046,38 +2087,41 @@ export async function generatePresentationPptxBlob(
           fill: { color: cardHex },
           line: { color: borderHex, width: 1 },
         });
-        slide.addText(fitTextToLimit(m.label, 38), {
+        const cardHeader = m.statusLabel ? `${m.label} · ${m.statusLabel}` : m.label;
+        slide.addText(fitTextToLimit(cardHeader, 38), {
           x: cardX + 0.2,
           y: 2.15,
           w: 3.53,
           h: 0.5,
-          fontSize: 18,
+          fontSize: 16,
           bold: true,
           color: textSecondaryHex,
           fontFace: 'Arial',
         });
         slide.addText(m.value, {
           x: cardX + 0.2,
-          y: 2.7,
+          y: 2.66,
           w: 3.53,
-          h: 0.58,
-          fontSize: 28,
+          h: 0.54,
+          fontSize: 26,
           bold: true,
           color: textPrimaryHex,
           fontFace: 'Arial',
         });
-        if (m.delta) {
-          slide.addText(m.delta, {
-            x: cardX + 0.2,
-            y: 3.32,
-            w: 3.53,
-            h: 0.42,
-            fontSize: 18,
-            bold: true,
-            color: resolveDeltaHex(m.deltaState),
-            fontFace: 'Arial',
-          });
-        }
+        const subLine = fitTextToLimit(
+          `${m.delta || 'Audited'} · ${m.targetSummaryText || 'No target set'}`,
+          42
+        );
+        slide.addText(subLine, {
+          x: cardX + 0.2,
+          y: 3.28,
+          w: 3.53,
+          h: 0.45,
+          fontSize: 14,
+          bold: true,
+          color: resolveDeltaHex(m.deltaState),
+          fontFace: 'Arial',
+        });
       });
 
       const boxY = statCards.length > 0 ? 4.1 : 2.1;
@@ -2109,7 +2153,7 @@ export async function generatePresentationPptxBlob(
         valign: 'top',
       });
     } else if (s.kind === 'kpis') {
-      // 6-8 Available KPI Tiles in a 4x2 grid (Part A4 delta colors & text labels)
+      // 6-8 Available KPI Tiles in a 4x2 grid (Part A4 delta colors, status words & target source labels)
       const cards = s.kpis.filter((k) => k.status === 'available').slice(0, 8);
       cards.forEach((k, idx) => {
         const col = idx % 4;
@@ -2125,12 +2169,13 @@ export async function generatePresentationPptxBlob(
           fill: { color: cardHex },
           line: { color: borderHex, width: 1 },
         });
-        slide.addText(fitTextToLimit(k.label, 34), {
+        const headerStr = k.statusLabel ? `${k.label} · ${k.statusLabel}` : k.label;
+        slide.addText(fitTextToLimit(headerStr, 36), {
           x: cardX + 0.16,
-          y: cardY + 0.14,
+          y: cardY + 0.12,
           w: 2.63,
-          h: 0.65,
-          fontSize: 18,
+          h: 0.58,
+          fontSize: 15,
           bold: true,
           color: textSecondaryHex,
           fontFace: 'Arial',
@@ -2138,21 +2183,31 @@ export async function generatePresentationPptxBlob(
         });
         slide.addText(k.formattedValue, {
           x: cardX + 0.16,
-          y: cardY + 0.85,
+          y: cardY + 0.72,
           w: 2.63,
-          h: 0.6,
-          fontSize: 24,
+          h: 0.54,
+          fontSize: 22,
           bold: true,
           color: textPrimaryHex,
+          fontFace: 'Arial',
+        });
+        const targetStr = fitTextToLimit(k.targetSummaryText || 'No target set', 38);
+        slide.addText(targetStr, {
+          x: cardX + 0.16,
+          y: cardY + 1.28,
+          w: 2.63,
+          h: 0.38,
+          fontSize: 14,
+          color: textSecondaryHex,
           fontFace: 'Arial',
         });
         const deltaStr = k.deltaTextLabel || 'Audited';
         slide.addText(deltaStr, {
           x: cardX + 0.16,
-          y: cardY + 1.52,
+          y: cardY + 1.66,
           w: 2.63,
-          h: 0.45,
-          fontSize: 16,
+          h: 0.42,
+          fontSize: 15,
           bold: true,
           color: resolveDeltaHex(k.deltaState),
           fontFace: 'Arial',

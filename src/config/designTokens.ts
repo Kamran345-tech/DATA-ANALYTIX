@@ -411,6 +411,16 @@ export function colorWithAlpha(cssVarExpr: string, alphaRatio: number): string {
   return `color-mix(in srgb, ${cssVarExpr} ${pct}%, transparent)`;
 }
 
+export const Z_INDEX_TOKENS = {
+  '--z-page': 0,
+  '--z-sticky': 10,
+  '--z-dropdown': 20,
+  '--z-drawer': 30,
+  '--z-modal': 40,
+  '--z-toast': 50,
+  '--z-tooltip': 60,
+} as const;
+
 export const DASHBOARD_THEME_PALETTES: Record<
   string,
   {
@@ -423,7 +433,7 @@ export const DASHBOARD_THEME_PALETTES: Record<
   }
 > = {
   cyber_emerald: {
-    name: 'Azure Blue',
+    name: 'Azure',
     trendActual: 'var(--chart-1)',
     trendSma: 'var(--chart-2)',
     trendAreaGrad: 'var(--chart-2)',
@@ -438,7 +448,7 @@ export const DASHBOARD_THEME_PALETTES: Record<
     barColors: ['var(--chart-1)', 'var(--chart-3)', 'var(--chart-2)', 'var(--chart-6)'],
   },
   wall_street: {
-    name: 'Wall St',
+    name: 'Wall Street',
     trendActual: 'var(--chart-7)',
     trendSma: 'var(--chart-4)',
     trendAreaGrad: 'var(--chart-4)',
@@ -453,7 +463,7 @@ export const DASHBOARD_THEME_PALETTES: Record<
     barColors: ['var(--chart-7)', 'var(--chart-1)', 'var(--chart-4)', 'var(--warning)'],
   },
   power_bi: {
-    name: 'Power BI',
+    name: 'Classic blue',
     trendActual: 'var(--chart-4)',
     trendSma: 'var(--chart-3)',
     trendAreaGrad: 'var(--chart-3)',
@@ -498,4 +508,5 @@ export const DASHBOARD_THEME_PALETTES: Record<
     barColors: ['var(--chart-3)', 'var(--chart-1)', 'var(--info)', 'var(--accent)'],
   },
 };
+
 

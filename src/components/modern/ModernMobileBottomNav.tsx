@@ -68,7 +68,7 @@ export const ModernMobileBottomNav: React.FC = () => {
         role="navigation"
         aria-label="Mobile Navigation Bar"
         data-testid="mobile-bottom-nav"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-14 bg-card/95 backdrop-blur-md border-t border-subtle px-1.5 flex items-center justify-around shadow-lg"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-layer-sticky h-14 bg-card/95 backdrop-blur-md border-t border-subtle px-1.5 flex items-center justify-around shadow-lg"
       >
         {primaryTabs.map((tab) => {
           const isActive = currentTab === tab.id;
@@ -119,7 +119,7 @@ export const ModernMobileBottomNav: React.FC = () => {
           aria-modal="true"
           aria-label="Additional Modules"
           data-testid="mobile-bottom-more-drawer"
-          className="md:hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex flex-col justify-end"
+          className="md:hidden fixed inset-0 z-layer-drawer bg-black/60 backdrop-blur-xs flex flex-col justify-end"
           onClick={() => setIsDrawerOpen(false)}
         >
           <div

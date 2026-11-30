@@ -124,7 +124,7 @@ export const Navbar: React.FC = () => {
     : 'GD';
 
   return (
-    <header className="sticky top-0 z-40 shrink-0 px-1.5 sm:px-4 py-1.5 sm:py-2 flex items-center justify-between gap-1 sm:gap-2 glass-nav transition-colors duration-200 max-w-full overflow-x-clip">
+    <header className="sticky top-0 z-layer-sticky shrink-0 px-1.5 sm:px-4 py-1.5 sm:py-2 flex items-center justify-between gap-1 sm:gap-2 glass-nav transition-colors duration-200 max-w-full overflow-x-clip">
       {/* Left branding & drawer trigger — shrink-0 so the 5 pill tabs always keep their own dedicated space */}
       <div className="flex items-center gap-1 sm:gap-2 shrink-0">
         <button
@@ -346,7 +346,7 @@ export const Navbar: React.FC = () => {
             {isThemeStudioOpen && (
               <div
                 data-testid="navbar-theme-studio-popover"
-                className="fixed sm:absolute right-2 sm:right-0 top-14 sm:top-full sm:mt-2 w-[calc(100vw-1rem)] max-w-[440px] sm:w-[440px] z-50 shadow-2xl rounded-2xl"
+                className="fixed sm:absolute right-2 sm:right-0 top-14 sm:top-full sm:mt-2 w-[calc(100vw-1rem)] max-w-[440px] sm:w-[440px] z-layer-dropdown shadow-2xl rounded-2xl"
               >
                 <ThemeStudioPanel
                   compact
@@ -381,7 +381,7 @@ export const Navbar: React.FC = () => {
             {isNotificationsOpen && (
               <div
                 data-testid="navbar-notifications-popover"
-                className="absolute right-0 top-full mt-2 w-80 rounded-2xl bg-elevated border border-strong shadow-2xl p-3.5 z-50 space-y-2.5"
+                className="absolute right-0 top-full mt-2 w-80 rounded-2xl bg-elevated border border-strong shadow-2xl p-3.5 z-layer-dropdown space-y-2.5"
               >
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-primary">Workspace Alerts</span>

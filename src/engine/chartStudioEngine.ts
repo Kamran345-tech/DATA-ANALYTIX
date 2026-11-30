@@ -525,7 +525,14 @@ export interface SmartNarrativeOutput {
   fiveLineSummary: string[];
   direction?: 'up' | 'down' | 'flat';
   trendDeltaPct?: number | null;
-  statusLabel?: 'On track' | 'Watch' | 'Action needed' | null;
+  statusLabel?:
+    | 'On track'
+    | 'Watch'
+    | 'Action needed'
+    | 'Improving'
+    | 'Stable'
+    | 'Declining'
+    | null;
 }
 
 export function generateSmartNarrative(
@@ -537,8 +544,17 @@ export function generateSmartNarrative(
     dateCol?: string;
     favorableDirection?: 'up' | 'down';
     targetValue?: number | null;
+    targetSourceLabel?: string | null;
     attainmentPct?: number | null;
-    statusLabel?: 'On track' | 'Watch' | 'Action needed' | null;
+    benchmarkTooLowHint?: string | null;
+    statusLabel?:
+      | 'On track'
+      | 'Watch'
+      | 'Action needed'
+      | 'Improving'
+      | 'Stable'
+      | 'Declining'
+      | null;
   }
 ): SmartNarrativeOutput {
   if (!rows.length || !metricCol) {
@@ -604,11 +620,24 @@ export function generateSmartNarrative(
     absDelta < 0.5 ? 'flat' : trendDeltaPct > 0 ? 'up' : 'down';
   const goodDir = options?.favorableDirection || 'up';
 
-  let resolvedStatus: 'On track' | 'Watch' | 'Action needed' | null =
-    options?.statusLabel !== undefined ? options.statusLabel : null;
+  const hasRealTarget =
+    typeof options?.targetValue === 'number' &&
+    Number.isFinite(options.targetValue) &&
+    options.targetValue > 0 &&
+    typeof options?.attainmentPct === 'number' &&
+    Number.isFinite(options.attainmentPct);
+
+  let resolvedStatus:
+    | 'On track'
+    | 'Watch'
+    | 'Action needed'
+    | 'Improving'
+    | 'Stable'
+    | 'Declining'
+    | null = options?.statusLabel !== undefined ? options.statusLabel : null;
 
   if (resolvedStatus === null) {
-    if (typeof options?.attainmentPct === 'number' && Number.isFinite(options.attainmentPct)) {
+    if (hasRealTarget && typeof options?.attainmentPct === 'number') {
       resolvedStatus =
         options.attainmentPct >= 95
           ? 'On track'
@@ -617,9 +646,9 @@ export function generateSmartNarrative(
           : 'Action needed';
     } else if (absDelta >= 0.5) {
       const isFav = goodDir === 'up' ? trendDeltaPct >= 0.5 : trendDeltaPct <= -0.5;
-      resolvedStatus = isFav ? 'On track' : 'Action needed';
+      resolvedStatus = isFav ? 'Improving' : 'Declining';
     } else if (sortedPeriods.length >= 2 || points.length >= 2) {
-      resolvedStatus = 'Watch';
+      resolvedStatus = 'Stable';
     }
   }
 
@@ -644,9 +673,15 @@ export function generateSmartNarrative(
       : n.toFixed(1);
 
   const statusClause = resolvedStatus ? ` [${resolvedStatus}]` : '';
+  const targetClause =
+    hasRealTarget && options?.targetValue
+      ? ` (${options.targetSourceLabel || 'Target'}: ${fmt(options.targetValue)}, ${options.attainmentPct?.toFixed(1)}%${
+          options.benchmarkTooLowHint ? ` · ${options.benchmarkTooLowHint}` : ''
+        })`
+      : '';
   const headline = `${packName}: ${metricCol} totaled ${fmt(total)} (${direction} ${absDelta.toFixed(
     1
-  )}% vs prev period across ${points.length} records)${statusClause}, led by ${topCat[0]} (${topSharePct.toFixed(
+  )}% vs prev period across ${points.length} records)${statusClause}${targetClause}, led by ${topCat[0]} (${topSharePct.toFixed(
     1
   )}% share).`;
 

@@ -101,7 +101,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
   return (
     <div 
       onClick={onClose}
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fadeIn"
+      className="fixed inset-0 z-layer-modal flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fadeIn"
     >
       <div 
         className={`relative w-full max-w-md rounded-3xl shadow-2xl overflow-hidden p-6 sm:p-8 space-y-6 transition-colors ${

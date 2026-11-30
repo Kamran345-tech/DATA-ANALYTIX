@@ -283,7 +283,7 @@ export const Sidebar: React.FC = () => {
       <div
         data-testid="sidebar-backdrop"
         onClick={handleCloseDrawer}
-        className="fixed inset-0 bg-black/70 backdrop-blur-xs z-40 lg:hidden transition-opacity"
+        className="fixed inset-0 bg-black/70 backdrop-blur-xs z-layer-drawer lg:hidden transition-opacity"
         aria-hidden="true"
       />
 
@@ -293,7 +293,7 @@ export const Sidebar: React.FC = () => {
         tabIndex={-1}
         aria-label="Sidebar Navigation"
         data-collapsed={isSidebarCollapsed ? 'true' : 'false'}
-        className={`fixed inset-y-0 lg:static top-0 lg:top-auto left-0 z-50 lg:z-30 flex flex-row select-none shrink-0 text-primary transition-all duration-200 ${
+        className={`fixed inset-y-0 lg:static top-0 lg:top-auto left-0 z-layer-drawer lg:z-layer-sticky flex flex-row select-none shrink-0 text-primary transition-all duration-200 ${
           isGlassActive
             ? 'lg:my-3 lg:ml-3 lg:rounded-[28px] bg-sidebar/95 backdrop-blur-xl border border-subtle shadow-2xl overflow-hidden lg:h-[calc(100%-24px)] h-full'
             : 'bg-sidebar border-r border-subtle shadow-lg h-full max-h-full overflow-hidden'
