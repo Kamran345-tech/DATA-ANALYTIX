@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { chromium } from '@playwright/test';
 import JSZip from 'jszip';
 import {
@@ -9,6 +10,7 @@ import {
 } from '../src/engine/userGuideExport';
 import {
   generatePresentationPptxBlob,
+  generatePresentationPdfDoc,
   estimateSlideOverflow,
   PresentationSlideSpec,
 } from '../src/engine/pptxGenerator';
@@ -490,11 +492,11 @@ async function renderContactSheetFromPptxZip(
     const relsPath = `ppt/slides/_rels/slide${slideNum}.xml.rels`;
     const relsXml = zip.file(relsPath) ? await zip.file(relsPath)!.async('string') : '';
 
-    // Map rId -> ppt/charts/chartN.xml (handles Id before Target or Target before Id)
+    // Map rId -> ppt/charts/chartN.xml (handles /ppt/charts/, ../charts/, or charts/)
     const rIdToChart: Record<string, string> = {};
     for (const relTag of relsXml.match(/<Relationship\b[^>]*>/g) || []) {
       const idM = relTag.match(/\bId="(rId\d+)"/);
-      const targetM = relTag.match(/\bTarget="(?:\.\.\/)?charts\/(chart\d+\.xml)"/);
+      const targetM = relTag.match(/\bTarget="(?:\/ppt\/|\.\.\/)?charts\/(chart\d+\.xml)"/);
       if (idM && targetM) {
         rIdToChart[idM[1]] = `ppt/charts/${targetM[1]}`;
       }
@@ -549,8 +551,8 @@ async function renderContactSheetFromPptxZip(
           const szMatch = rXml.match(/\bsz="(\d+)"/);
           const pt = szMatch ? Number(szMatch[1]) / 100 : 12;
           if (pt > maxPt) maxPt = pt;
-          // Scale PowerPoint pt to 372px-wide slide thumbnail (372 / 960 = 0.3875)
-          const pxSize = Math.max(5.5, Number((pt * 0.38).toFixed(1)));
+          // Scale PowerPoint pt to 376px-wide slide thumbnail so all 4 lines in KPI boxes fit cleanly
+          const pxSize = Math.max(5.2, Number((pt * 0.34).toFixed(1)));
           const isBold = /\bb="1"/.test(rXml);
           const clrMatch = rXml.match(/<a:srgbClr\s+val="([0-9A-Fa-f]{6})"/);
           const clr = clrMatch ? `#${clrMatch[1]}` : textPrimary;
@@ -560,7 +562,7 @@ async function renderContactSheetFromPptxZip(
         if (paraTextHtml) {
           const bulletPrefix = isBullet ? `<span style="color:${accent};font-size:6.5px;margin-right:2px;">&bull;</span>` : '';
           parasHtml.push(
-            `<div style="text-align:${textAlign};line-height:1.18;margin-bottom:1px;word-break:break-word;">${bulletPrefix}${paraTextHtml}</div>`
+            `<div style="text-align:${textAlign};line-height:1.12;margin-bottom:0.5px;word-break:break-word;">${bulletPrefix}${paraTextHtml}</div>`
           );
         }
       }
@@ -570,27 +572,67 @@ async function renderContactSheetFromPptxZip(
       );
     }
 
-    // 2. Parse all <p:graphicFrame> native charts at exact EMU coordinates
+    // 2. Parse all <p:graphicFrame> native charts AND tables at exact EMU coordinates
     const gfMatches = xml.match(/<p:graphicFrame\b[\s\S]*?<\/p:graphicFrame>/g) || [];
     for (const gf of gfMatches) {
       const offMatch = gf.match(/<a:off\s+x="(-?\d+)"\s+y="(-?\d+)"/);
       const extMatch = gf.match(/<a:ext\s+cx="(\d+)"\s+cy="(\d+)"/);
-      const rIdMatch = gf.match(/r:id="(rId\d+)"/);
-      if (!offMatch || !extMatch || !rIdMatch) continue;
-
-      const chartFile = rIdToChart[rIdMatch[1]];
-      const parsedChart = chartFile ? chartCache[chartFile] : undefined;
-      if (!parsedChart) continue;
+      if (!offMatch || !extMatch) continue;
 
       const xPct = (Number(offMatch[1]) / EMU_W) * 100;
       const yPct = (Number(offMatch[2]) / EMU_H) * 100;
       const wPct = (Number(extMatch[1]) / EMU_W) * 100;
       const hPct = (Number(extMatch[2]) / EMU_H) * 100;
 
-      const chartSvg = renderOpenXmlChartSvg(parsedChart, isLight);
-      elementsHtml.push(
-        `<div style="position:absolute;left:${xPct.toFixed(2)}%;top:${yPct.toFixed(2)}%;width:${wPct.toFixed(2)}%;height:${hPct.toFixed(2)}%;overflow:hidden;padding:2px;">${chartSvg}</div>`
-      );
+      const rIdMatch = gf.match(/r:id="(rId\d+)"/);
+      if (rIdMatch) {
+        const chartFile = rIdToChart[rIdMatch[1]];
+        const parsedChart = chartFile ? chartCache[chartFile] : undefined;
+        if (parsedChart) {
+          const chartSvg = renderOpenXmlChartSvg(parsedChart, isLight);
+          elementsHtml.push(
+            `<div style="position:absolute;left:${xPct.toFixed(2)}%;top:${yPct.toFixed(2)}%;width:${wPct.toFixed(2)}%;height:${hPct.toFixed(2)}%;overflow:hidden;padding:2px;">${chartSvg}</div>`
+          );
+          continue;
+        }
+      }
+
+      // Parse OpenXML Table <a:tbl> inside <p:graphicFrame> (Slides 1, 12, 13)
+      if (/<a:tbl\b/.test(gf)) {
+        const trMatches = gf.match(/<a:tr\b[\s\S]*?<\/a:tr>/g) || [];
+        const rowsHtml = trMatches
+          .map((tr, rIdx) => {
+            const tcMatches = tr.match(/<a:tc\b[\s\S]*?<\/a:tc>/g) || [];
+            const cellsHtml = tcMatches
+              .map((tc) => {
+                const cellTexts = Array.from(
+                  tc.matchAll(/<a:t(?:\s+[^>]*)?>([\s\S]*?)<\/a:t>/g)
+                )
+                  .map((m) => m[1])
+                  .join(' ');
+                const clrMatch = tc.match(/<a:rPr[\s\S]*?<a:srgbClr\s+val="([0-9A-Fa-f]{6})"/);
+                const clr = clrMatch ? `#${clrMatch[1]}` : textPrimary;
+                const isBold = /<a:rPr[^>]*\bb="1"/.test(tc);
+                const cellBg = isLight
+                  ? rIdx === 0
+                    ? '#E2E8F0'
+                    : '#FFFFFF'
+                  : rIdx === 0
+                  ? '#1E293B'
+                  : '#0F172A';
+                const borderCol = isLight ? '#CBD5E1' : '#1E293B';
+                return `<td style="padding:2px 4px;border:0.5px solid ${borderCol};background:${cellBg};color:${clr};font-weight:${
+                  isBold ? 700 : 400
+                };font-size:5.4px;line-height:1.15;">${cellTexts}</td>`;
+              })
+              .join('');
+            return `<tr>${cellsHtml}</tr>`;
+          })
+          .join('');
+        elementsHtml.push(
+          `<div style="position:absolute;left:${xPct.toFixed(2)}%;top:${yPct.toFixed(2)}%;width:${wPct.toFixed(2)}%;height:auto;max-height:74%;overflow:hidden;"><table style="width:100%;border-collapse:collapse;">${rowsHtml}</table></div>`
+        );
+      }
     }
 
     renderedSlidesHtml.push(
@@ -646,16 +688,63 @@ async function renderContactSheetFromPptxZip(
 </html>`;
 }
 
+function rasterizeRealPdfToContactSheet(
+  pdfPath: string,
+  outputPngPath: string,
+  variant: 'dark' | 'light'
+) {
+  const tmpDir = path.join(path.dirname(pdfPath), `tmp-pdf-pages-${Date.now()}`);
+  ensureDir(tmpDir);
+  try {
+    const pagePattern = path.join(tmpDir, 'page-%02d.png');
+    execFileSync('/usr/bin/gs', [
+      '-dNOPAUSE',
+      '-dBATCH',
+      '-dSAFER',
+      '-sDEVICE=png16m',
+      '-r130',
+      `-sOutputFile=${pagePattern}`,
+      pdfPath,
+    ]);
+    const pageFiles = fs
+      .readdirSync(tmpDir)
+      .filter((f) => f.startsWith('page-') && f.endsWith('.png'))
+      .sort()
+      .map((f) => path.join(tmpDir, f));
+
+    const bgHex = variant === 'light' ? '#F1F5F9' : '#070C17';
+    const borderHex = variant === 'light' ? '#0F766E' : '#2DD4BF';
+    execFileSync('/usr/bin/montage', [
+      ...pageFiles,
+      '-tile',
+      '4x4',
+      '-geometry',
+      '380x268+8+8',
+      '-background',
+      bgHex,
+      '-bordercolor',
+      borderHex,
+      '-border',
+      '1',
+      outputPngPath,
+    ]);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   const guideArtifactDir = path.resolve('artifacts/guide-print-white');
   const guidePublicDir = path.resolve('public/screenshots/guide-print-white');
   const sheetArtifactDir = path.resolve('artifacts/pptx-contact-sheets');
   const sheetPublicDir = path.resolve('public/screenshots/pptx-contact-sheets');
+  const premiumUxPublicDir = path.resolve('public/screenshots/premium-ux');
 
   ensureDir(guideArtifactDir);
   ensureDir(guidePublicDir);
   ensureDir(sheetArtifactDir);
   ensureDir(sheetPublicDir);
+  ensureDir(premiumUxPublicDir);
 
   // 1. Save actual Print-White Guide PDF & PPTX files
   const { doc: whitePdfDoc, pageCount } = generateUserGuidePdfDoc('print-white');
@@ -750,6 +839,48 @@ async function main() {
         await page.screenshot({ path: path.join(sheetArtifactDir, sheetFile) });
         fs.copyFileSync(path.join(sheetArtifactDir, sheetFile), path.join(sheetPublicDir, sheetFile));
 
+        // For the two primary VIP templates (Financial & FP&A and Sales & Pipeline), also copy the PPTX contact sheet
+        // and rasterize the real 13-page PDF via Ghostscript + ImageMagick montage
+        if (pack.id === 'financial' || pack.id === 'sales') {
+          const pptxPremiumName =
+            pack.id === 'financial'
+              ? `6-pptx-contact-sheet-${variant}.png`
+              : `6-pptx-contact-sheet-sales-war-room-${variant}.png`;
+          fs.copyFileSync(
+            path.join(sheetArtifactDir, sheetFile),
+            path.join(premiumUxPublicDir, pptxPremiumName)
+          );
+
+          const { doc: vipPdfDoc } = generatePresentationPdfDoc({
+            datasetName: `${pack.name} VIP Boardroom (${variant})`,
+            companyName: 'DATA ANALYTIX',
+            department: 'Executive Intelligence',
+            scope: 'pack',
+            packId: pack.id,
+            audience: 'manager',
+            themeMode: variant,
+            rows,
+            columns,
+          });
+          const vipPdfBuf = Buffer.from(vipPdfDoc.output('arraybuffer'));
+          const pdfOutPath = path.join(
+            sheetArtifactDir,
+            `VIP-Boardroom-${pack.id}-${variant}.pdf`
+          );
+          fs.writeFileSync(pdfOutPath, vipPdfBuf);
+
+          const pdfPremiumName =
+            pack.id === 'financial'
+              ? `6-pdf-contact-sheet-executive-summary-${variant}.png`
+              : `6-pdf-contact-sheet-sales-war-room-${variant}.png`;
+          const pdfContactSheetPath = path.join(premiumUxPublicDir, pdfPremiumName);
+          rasterizeRealPdfToContactSheet(pdfOutPath, pdfContactSheetPath, variant);
+          fs.copyFileSync(
+            pdfContactSheetPath,
+            path.join(sheetPublicDir, `pdf-contact-sheet-${pack.id}-${variant}.png`)
+          );
+        }
+
         deckSummary.push({
           packId: pack.id,
           packName: pack.name,
@@ -762,7 +893,7 @@ async function main() {
       }
     }
 
-    console.log(`[Phase 2.1 Contact Sheets] Generated ${deckSummary.length} contact sheets directly from PPTX OpenXML (0 overflows).`);
+    console.log(`[Phase 2.1 Contact Sheets] Generated ${deckSummary.length} contact sheets directly from PPTX OpenXML + Ghostscript PDF rasterization (0 overflows).`);
   } finally {
     await browser.close();
   }

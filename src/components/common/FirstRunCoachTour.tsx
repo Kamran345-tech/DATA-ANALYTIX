@@ -148,12 +148,39 @@ export const FirstRunCoachTour: React.FC = () => {
     if (mobile) return;
 
     // Desktop placement calculation:
-    // Measure forbidden content zones: page header panel, KPI cards row, and sidebar workflow items
+    // Measure forbidden content zones: sidebar & nav items, page header panel, and KPI cards row
     const CARD_W = 244;
     const CARD_H = 192;
     const targetRect = visibleTarget?.getBoundingClientRect();
 
+    const sidebarEl = document.querySelector<HTMLElement>(
+      '#app-sidebar-drawer, aside[aria-label="Sidebar Navigation"], aside[aria-label="Workflow Navigation Sidebar"]'
+    );
+    const sidebarRect =
+      sidebarEl && sidebarEl.offsetParent !== null ? sidebarEl.getBoundingClientRect() : null;
+    const minSafeLeftBesideSidebar =
+      sidebarRect && sidebarRect.width > 0 ? Math.ceil(sidebarRect.right + 16) : 316;
+
     const forbiddenRects: { left: number; top: number; right: number; bottom: number }[] = [];
+    if (sidebarRect && sidebarRect.width > 0 && sidebarRect.height > 0) {
+      forbiddenRects.push({
+        left: sidebarRect.left,
+        top: sidebarRect.top,
+        right: sidebarRect.right,
+        bottom: sidebarRect.bottom,
+      });
+    }
+    document
+      .querySelectorAll(
+        '[data-testid^="sidebar-nav-item-"], [data-testid^="sidebar-group-"], [data-testid="sidebar-workflow-groups"]'
+      )
+      .forEach((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          forbiddenRects.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+        }
+      });
+
     const firstHeaderSection = document.querySelector(
       '#main-content section.glass-panel-luminous'
     );
@@ -173,6 +200,8 @@ export const FirstRunCoachTour: React.FC = () => {
           forbiddenRects.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
         }
       });
+
+    const kpiRects: { left: number; top: number; right: number; bottom: number }[] = [];
     document
       .querySelectorAll(
         '[data-testid^="exec-kpi-card-"], [data-testid^="exec-kpi-label-"], [data-testid^="exec-kpi-value-"], [data-testid^="pack-kpi-card-"], [data-testid^="vip-kpi-card-"], [data-testid="vip-hero-kpi-band"]'
@@ -184,27 +213,47 @@ export const FirstRunCoachTour: React.FC = () => {
           ) || el;
         const r = card.getBoundingClientRect();
         if (r.width > 0 && r.height > 0) {
-          forbiddenRects.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+          const box = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+          kpiRects.push(box);
+          forbiddenRects.push(box);
         }
       });
 
     const desktopFloorTop = vh >= 760 ? 540 : 64;
     const minSafeTopBelowKpis =
-      forbiddenRects.length > 0
-        ? Math.max(desktopFloorTop, ...forbiddenRects.map((f) => Math.round(f.bottom + 14)))
+      kpiRects.length > 0
+        ? Math.max(desktopFloorTop, ...kpiRects.map((f) => Math.round(f.bottom + 14)))
         : Math.max(desktopFloorTop, vh - CARD_H - 24);
 
-    // Candidate 1: Directly beside target (right of sidebar), below the KPI card row so it never intersects header or KPI cards
-    if (targetRect && targetRect.width > 0) {
-      const isSidebarTarget = targetRect.left < 260;
-      const candidateLeft = isSidebarTarget
-        ? Math.max(268, Math.round(targetRect.right + 12))
-        : Math.max(268, Math.min(vw - CARD_W - 16, Math.round(targetRect.right - CARD_W)));
+    // At 1024px (or <= 1180px width), dock bottom-right so it never covers sidebar items or KPI cards
+    if (vw <= 1180) {
+      const dockLeft = Math.max(minSafeLeftBesideSidebar, vw - CARD_W - 20);
+      const dockTop = Math.max(64, vh - CARD_H - 20);
+      setDesktopPos({
+        left: dockLeft,
+        top: dockTop,
+        dockedInSidebarFooter: false,
+        pointerSide: 'none',
+      });
+      return;
+    }
 
-      // Place sidebar targets below the KPI card band so the header and first KPI card row remain 100% uncovered
+    // Candidate 1 (for wide desktop >= 1200px): Directly beside target (right of sidebar), below the KPI card row
+    if (targetRect && targetRect.width > 0) {
+      const isSidebarTarget = targetRect.left < 310;
+      const candidateLeft = isSidebarTarget
+        ? Math.max(minSafeLeftBesideSidebar, Math.round(targetRect.right + 16))
+        : Math.max(
+            minSafeLeftBesideSidebar,
+            Math.min(vw - CARD_W - 20, Math.round(targetRect.right - CARD_W))
+          );
+
       let candidateTop = isSidebarTarget
         ? Math.max(minSafeTopBelowKpis, Math.min(vh - CARD_H - 16, Math.round(targetRect.top)))
-        : Math.max(minSafeTopBelowKpis, Math.min(vh - CARD_H - 16, Math.round(targetRect.bottom + 10)));
+        : Math.max(
+            minSafeTopBelowKpis,
+            Math.min(vh - CARD_H - 16, Math.round(targetRect.bottom + 10))
+          );
 
       let candidateBox = {
         left: candidateLeft,
@@ -214,10 +263,10 @@ export const FirstRunCoachTour: React.FC = () => {
       };
 
       let hitsForbidden = forbiddenRects.some((f) => rectsIntersect(candidateBox, f, 6));
-      let hitsTarget = rectsIntersect(candidateBox, targetRect, 2);
+      let hitsTarget = rectsIntersect(candidateBox, targetRect, 4);
 
-      if ((hitsForbidden || hitsTarget) && minSafeTopBelowKpis + CARD_H <= vh - 8) {
-        candidateTop = Math.max(64, Math.min(vh - CARD_H - 12, minSafeTopBelowKpis));
+      if ((hitsForbidden || hitsTarget) && minSafeTopBelowKpis + CARD_H <= vh - 12) {
+        candidateTop = Math.max(64, Math.min(vh - CARD_H - 16, minSafeTopBelowKpis));
         candidateBox = {
           left: candidateLeft,
           top: candidateTop,
@@ -225,7 +274,7 @@ export const FirstRunCoachTour: React.FC = () => {
           bottom: candidateTop + CARD_H,
         };
         hitsForbidden = forbiddenRects.some((f) => rectsIntersect(candidateBox, f, 6));
-        hitsTarget = rectsIntersect(candidateBox, targetRect, 2);
+        hitsTarget = rectsIntersect(candidateBox, targetRect, 4);
       }
 
       if (!hitsForbidden && !hitsTarget) {
@@ -239,14 +288,14 @@ export const FirstRunCoachTour: React.FC = () => {
       }
     }
 
-    // Fallback: place beside sidebar at bottom-left of main canvas (x = 268), never over sidebar items or KPI cards
-    const safeLeft = 268;
-    const safeTop = Math.max(64, vh - CARD_H - 12);
+    // Fallback: Dock bottom-right of viewport, strictly right of the sidebar and away from all nav items & KPI cards
+    const safeLeft = Math.max(minSafeLeftBesideSidebar, vw - CARD_W - 20);
+    const safeTop = Math.max(64, vh - CARD_H - 20);
     setDesktopPos({
       left: safeLeft,
       top: safeTop,
       dockedInSidebarFooter: false,
-      pointerSide: 'left',
+      pointerSide: 'none',
     });
   }, [currentStep.targetSelector, isOpen]);
 
@@ -401,7 +450,9 @@ export const FirstRunCoachTour: React.FC = () => {
         aria-hidden="true"
         data-testid="coach-tour-spotlight"
         className={
-          desktopPos.pointerSide === 'left'
+          desktopPos.pointerSide === 'none'
+            ? 'hidden'
+            : desktopPos.pointerSide === 'left'
             ? 'block absolute -left-2 top-6 w-3.5 h-3.5 rotate-45 bg-card border-l border-b border-strong'
             : 'block absolute left-10 -top-2 w-3.5 h-3.5 rotate-45 bg-card border-l border-t border-strong'
         }

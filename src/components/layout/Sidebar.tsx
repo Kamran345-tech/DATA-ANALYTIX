@@ -456,6 +456,39 @@ export const Sidebar: React.FC = () => {
 
           {/* Scrollable Body */}
           <div className="flex-1 overflow-y-auto p-3 space-y-3">
+            {/* Mobile Quick Access Row (< 1024px): Reach Executive Dashboard or Analytics Packs in 1 tap inside drawer */}
+            <div
+              data-testid="mobile-sidebar-quick-views"
+              className="lg:hidden grid grid-cols-2 gap-1.5 pb-2 border-b border-subtle"
+            >
+              <button
+                type="button"
+                data-testid="mobile-sidebar-quick-executive_dashboard"
+                onClick={() => handleSelectTab('executive_dashboard')}
+                aria-current={currentTab === 'executive_dashboard' ? 'page' : undefined}
+                className={`min-h-[40px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                  currentTab === 'executive_dashboard'
+                    ? 'bg-accent text-on-accent border-subtle font-bold shadow-xs'
+                    : 'bg-input hover:bg-elevated text-primary border-subtle'
+                }`}
+              >
+                <span>Overview</span>
+              </button>
+              <button
+                type="button"
+                data-testid="mobile-sidebar-quick-analytics_packs"
+                onClick={() => handleSelectTab('analytics_packs')}
+                aria-current={currentTab === 'analytics_packs' ? 'page' : undefined}
+                className={`min-h-[40px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                  currentTab === 'analytics_packs'
+                    ? 'bg-accent text-on-accent border-subtle font-bold shadow-xs'
+                    : 'bg-input hover:bg-elevated text-primary border-subtle'
+                }`}
+              >
+                <span>Analytics Packs</span>
+              </button>
+            </div>
+
             {/* 1. Sidebar Search Input (hidden under premiumUX so there is ONE global Ctrl+K search) */}
             {!flags.premiumUX && (
               <div className="relative flex items-center">

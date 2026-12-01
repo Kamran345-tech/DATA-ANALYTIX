@@ -22,6 +22,7 @@ import {
   computeQualityStatusLabel,
 } from './dataQuality';
 import { getActiveThemeTokens } from '../utils/themeStudio';
+import { jsPDF } from 'jspdf';
 
 export type PresentationScope =
   | 'current'
@@ -2093,36 +2094,43 @@ export async function generatePresentationPptxBlob(
           line: { color: borderHex, width: 1 },
         });
         const cardHeader = m.statusLabel ? `${m.label} · ${m.statusLabel}` : m.label;
-        slide.addText(fitTextToLimit(cardHeader, 38), {
-          x: cardX + 0.2,
-          y: 2.15,
-          w: 3.53,
-          h: 0.5,
-          fontSize: 16,
+        slide.addText(fitTextToLimit(cardHeader, 44), {
+          x: cardX + 0.18,
+          y: 2.13,
+          w: 3.57,
+          h: 0.36,
+          fontSize: 13.5,
           bold: true,
           color: textSecondaryHex,
           fontFace: 'Arial',
         });
         slide.addText(m.value, {
-          x: cardX + 0.2,
-          y: 2.66,
-          w: 3.53,
-          h: 0.54,
-          fontSize: 26,
+          x: cardX + 0.18,
+          y: 2.52,
+          w: 3.57,
+          h: 0.48,
+          fontSize: 24,
           bold: true,
           color: textPrimaryHex,
           fontFace: 'Arial',
         });
-        const subLine = fitTextToLimit(
-          `${m.delta || 'Audited'} · ${m.targetSummaryText || 'No target set'}`,
-          42
-        );
-        slide.addText(subLine, {
-          x: cardX + 0.2,
-          y: 3.28,
-          w: 3.53,
-          h: 0.45,
-          fontSize: 14,
+        const targetLine = fitTextToLimit(m.targetSummaryText || 'No target set', 46);
+        slide.addText(targetLine, {
+          x: cardX + 0.18,
+          y: 3.04,
+          w: 3.57,
+          h: 0.34,
+          fontSize: 12,
+          color: textSecondaryHex,
+          fontFace: 'Arial',
+        });
+        const deltaLine = fitTextToLimit(m.delta || 'Audited', 44);
+        slide.addText(deltaLine, {
+          x: cardX + 0.18,
+          y: 3.4,
+          w: 3.57,
+          h: 0.36,
+          fontSize: 12.5,
           bold: true,
           color: resolveDeltaHex(m.deltaState),
           fontFace: 'Arial',
@@ -2152,7 +2160,7 @@ export async function generatePresentationPptxBlob(
         y: boxY + 0.2,
         w: 11.8,
         h: boxH - 0.35,
-        fontSize: 18,
+        fontSize: 17,
         color: textPrimaryHex,
         fontFace: 'Arial',
         valign: 'top',
@@ -2175,44 +2183,44 @@ export async function generatePresentationPptxBlob(
           line: { color: borderHex, width: 1 },
         });
         const headerStr = k.statusLabel ? `${k.label} · ${k.statusLabel}` : k.label;
-        slide.addText(fitTextToLimit(headerStr, 36), {
-          x: cardX + 0.16,
+        slide.addText(fitTextToLimit(headerStr, 38), {
+          x: cardX + 0.14,
           y: cardY + 0.12,
-          w: 2.63,
-          h: 0.58,
-          fontSize: 15,
+          w: 2.67,
+          h: 0.46,
+          fontSize: 12.5,
           bold: true,
           color: textSecondaryHex,
           fontFace: 'Arial',
           valign: 'top',
         });
         slide.addText(k.formattedValue, {
-          x: cardX + 0.16,
-          y: cardY + 0.72,
-          w: 2.63,
-          h: 0.54,
-          fontSize: 22,
+          x: cardX + 0.14,
+          y: cardY + 0.62,
+          w: 2.67,
+          h: 0.48,
+          fontSize: 21,
           bold: true,
           color: textPrimaryHex,
           fontFace: 'Arial',
         });
-        const targetStr = fitTextToLimit(k.targetSummaryText || 'No target set', 38);
+        const targetStr = fitTextToLimit(k.targetSummaryText || 'No target set', 40);
         slide.addText(targetStr, {
-          x: cardX + 0.16,
-          y: cardY + 1.28,
-          w: 2.63,
-          h: 0.38,
-          fontSize: 14,
+          x: cardX + 0.14,
+          y: cardY + 1.14,
+          w: 2.67,
+          h: 0.44,
+          fontSize: 11.5,
           color: textSecondaryHex,
           fontFace: 'Arial',
         });
         const deltaStr = k.deltaTextLabel || 'Audited';
         slide.addText(deltaStr, {
-          x: cardX + 0.16,
-          y: cardY + 1.66,
-          w: 2.63,
-          h: 0.42,
-          fontSize: 15,
+          x: cardX + 0.14,
+          y: cardY + 1.64,
+          w: 2.67,
+          h: 0.38,
+          fontSize: 12.5,
           bold: true,
           color: resolveDeltaHex(k.deltaState),
           fontFace: 'Arial',
@@ -2501,3 +2509,329 @@ export async function generatePresentationPptxBlob(
     slides,
   };
 }
+
+function sanitizePdfWinAnsi(text: string): string {
+  return String(text || '')
+    .replace(/▲/g, 'UP')
+    .replace(/▼/g, 'DOWN')
+    .replace(/[—–]/g, '-')
+    .replace(/[•·]/g, '|')
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/[^\x20-\x7E]/g, ' ');
+}
+
+function hexToRgbTuple(hex: string): [number, number, number] {
+  const clean = hex.replace(/[^0-9A-Fa-f]/g, '').padEnd(6, '0');
+  return [
+    parseInt(clean.slice(0, 2), 16) || 0,
+    parseInt(clean.slice(2, 4), 16) || 0,
+    parseInt(clean.slice(4, 6), 16) || 0,
+  ];
+}
+
+export function generatePresentationPdfDoc(params: BuildPresentationParams): {
+  doc: jsPDF;
+  pageCount: number;
+  slides: PresentationSlideSpec[];
+} {
+  const slides = buildPresentationSlides(params);
+  const resolvedMode: 'dark' | 'light' =
+    params.themeMode ||
+    (typeof document !== 'undefined' &&
+    document.documentElement.getAttribute('data-theme') === 'light'
+      ? 'light'
+      : 'dark');
+  const activeTokens = getActiveThemeTokens(resolvedMode);
+
+  const bgRgb = hexToRgbTuple(activeTokens.bgApp);
+  const cardRgb = hexToRgbTuple(activeTokens.bgCard);
+  const elevatedRgb = hexToRgbTuple(activeTokens.bgElevated);
+  const textPrimaryRgb = hexToRgbTuple(activeTokens.textPrimary);
+  const textSecondaryRgb = hexToRgbTuple(activeTokens.textSecondary);
+  const accentRgb = hexToRgbTuple(activeTokens.accent);
+  const borderRgb = hexToRgbTuple(activeTokens.borderSubtle);
+  const successRgb = hexToRgbTuple(resolveCssTokenToPptxHex('var(--success)', '10B981'));
+  const dangerRgb = hexToRgbTuple(resolveCssTokenToPptxHex('var(--danger)', 'EF4444'));
+  const warningRgb = hexToRgbTuple(resolveCssTokenToPptxHex('var(--warning)', 'F59E0B'));
+
+  const resolveDeltaRgb = (
+    state?: 'favorable' | 'unfavorable' | 'neutral'
+  ): [number, number, number] => {
+    if (state === 'favorable') return successRgb;
+    if (state === 'unfavorable') return dangerRgb;
+    return warningRgb;
+  };
+
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+  const PAGE_W = 842;
+  const PAGE_H = 595;
+
+  slides.forEach((s, idx) => {
+    if (idx > 0) doc.addPage();
+
+    // Page background & top accent bar
+    doc.setFillColor(...bgRgb);
+    doc.rect(0, 0, PAGE_W, PAGE_H, 'F');
+    doc.setFillColor(...accentRgb);
+    doc.rect(0, 0, PAGE_W, 8, 'F');
+
+    // Top metadata header
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(...accentRgb);
+    doc.text(
+      sanitizePdfWinAnsi(
+        `${s.packName.toUpperCase()}  |  PAGE ${s.slideNumber} OF ${s.totalSlides}  |  ${s.subtitle.toUpperCase()}`
+      ).slice(0, 120),
+      32,
+      28
+    );
+
+    // Slide Action Title
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(17);
+    doc.setTextColor(...textPrimaryRgb);
+    doc.text(sanitizePdfWinAnsi(s.title).slice(0, 92), 32, 52);
+
+    // So-What line
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.setTextColor(...textSecondaryRgb);
+    doc.text(sanitizePdfWinAnsi(s.soWhat).slice(0, 125), 32, 70);
+
+    // Divider line
+    doc.setDrawColor(...borderRgb);
+    doc.setLineWidth(0.75);
+    doc.line(32, 80, PAGE_W - 32, 80);
+
+    if (s.kind === 'cover') {
+      const metaRows = [
+        ['Dataset Name', s.coverMeta?.datasetName || params.datasetName || 'Enterprise Dataset'],
+        ['Time Period & Horizon', s.coverMeta?.periodLabel || 'Current Reporting Horizon'],
+        ['Prepared By', s.coverMeta?.preparedBy || 'Lead BI Analyst'],
+        ['Analytical Pack & Scope', s.coverMeta?.scopeLabel || s.packName],
+        ['Data Governance Status', s.coverMeta?.qualityChipLabel || '100% Certified (Grade A+)'],
+      ];
+      metaRows.forEach(([k, v], rIdx) => {
+        const ry = 106 + rIdx * 48;
+        doc.setFillColor(...cardRgb);
+        doc.setDrawColor(...borderRgb);
+        doc.roundedRect(32, ry, PAGE_W - 64, 40, 6, 6, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10.5);
+        doc.setTextColor(...accentRgb);
+        doc.text(sanitizePdfWinAnsi(k), 48, ry + 24);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(11);
+        doc.setTextColor(...textPrimaryRgb);
+        doc.text(sanitizePdfWinAnsi(v).slice(0, 88), 260, ry + 24);
+      });
+    } else if (s.kind === 'executive_summary') {
+      const statCards = s.headlineMetrics.slice(0, 3);
+      statCards.forEach((m, cIdx) => {
+        const cx = 32 + cIdx * 264;
+        const cy = 94;
+        doc.setFillColor(...cardRgb);
+        doc.setDrawColor(...borderRgb);
+        doc.roundedRect(cx, cy, 250, 128, 8, 8, 'FD');
+
+        const headerStr = m.statusLabel ? `${m.label} | ${m.statusLabel}` : m.label;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10);
+        doc.setTextColor(...textSecondaryRgb);
+        doc.text(sanitizePdfWinAnsi(headerStr).slice(0, 38), cx + 14, cy + 24);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(22);
+        doc.setTextColor(...textPrimaryRgb);
+        doc.text(sanitizePdfWinAnsi(m.value), cx + 14, cy + 58);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9.5);
+        doc.setTextColor(...textSecondaryRgb);
+        doc.text(
+          sanitizePdfWinAnsi(m.targetSummaryText || 'No target set').slice(0, 42),
+          cx + 14,
+          cy + 84
+        );
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10);
+        doc.setTextColor(...resolveDeltaRgb(m.deltaState));
+        doc.text(sanitizePdfWinAnsi(m.delta || 'Audited').slice(0, 40), cx + 14, cy + 108);
+      });
+
+      // Executive Summary Bullets Box
+      doc.setFillColor(...elevatedRgb);
+      doc.setDrawColor(...borderRgb);
+      doc.roundedRect(32, 238, PAGE_W - 64, 290, 8, 8, 'FD');
+
+      s.bullets.slice(0, 4).forEach((b, bIdx) => {
+        const by = 272 + bIdx * 62;
+        doc.setFillColor(...accentRgb);
+        doc.circle(52, by - 4, 3, 'F');
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(11);
+        doc.setTextColor(...textPrimaryRgb);
+        const wrapped = doc.splitTextToSize(sanitizePdfWinAnsi(b), PAGE_W - 118);
+        doc.text(wrapped.slice(0, 2), 64, by);
+      });
+    } else if (s.kind === 'kpis') {
+      const cards = s.kpis.filter((k) => k.status === 'available').slice(0, 8);
+      cards.forEach((k, kIdx) => {
+        const col = kIdx % 4;
+        const row = Math.floor(kIdx / 4);
+        const cx = 32 + col * 197;
+        const cy = 96 + row * 218;
+        doc.setFillColor(...cardRgb);
+        doc.setDrawColor(...borderRgb);
+        doc.roundedRect(cx, cy, 187, 200, 8, 8, 'FD');
+
+        const headerStr = k.statusLabel ? `${k.label} | ${k.statusLabel}` : k.label;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.5);
+        doc.setTextColor(...textSecondaryRgb);
+        const wrappedHeader = doc.splitTextToSize(sanitizePdfWinAnsi(headerStr), 162);
+        doc.text(wrappedHeader.slice(0, 2), cx + 12, cy + 24);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(20);
+        doc.setTextColor(...textPrimaryRgb);
+        doc.text(sanitizePdfWinAnsi(k.formattedValue), cx + 12, cy + 78);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9);
+        doc.setTextColor(...textSecondaryRgb);
+        const wrappedTarget = doc.splitTextToSize(
+          sanitizePdfWinAnsi(k.targetSummaryText || 'No target set'),
+          162
+        );
+        doc.text(wrappedTarget.slice(0, 2), cx + 12, cy + 114);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10);
+        doc.setTextColor(...resolveDeltaRgb(k.deltaState));
+        doc.text(
+          sanitizePdfWinAnsi(k.deltaTextLabel || 'Audited').slice(0, 32),
+          cx + 12,
+          cy + 164
+        );
+      });
+    } else if (
+      (s.kind === 'charts' || s.kind === 'predictive' || s.kind === 'diagnostic') &&
+      s.nativeChart &&
+      s.nativeChart.series.length > 0
+    ) {
+      // Left Box: Vector Chart
+      doc.setFillColor(...cardRgb);
+      doc.setDrawColor(...borderRgb);
+      doc.roundedRect(32, 96, 468, 434, 8, 8, 'FD');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(11);
+      doc.setTextColor(...textPrimaryRgb);
+      doc.text(sanitizePdfWinAnsi(s.chartTitle).slice(0, 62), 48, 122);
+
+      const primarySer = s.nativeChart.series[0];
+      const labels = primarySer.labels.slice(0, 6);
+      const vals = primarySer.values.slice(0, 6);
+      const maxVal = Math.max(...vals.map((v) => Math.abs(v)), 1);
+
+      if (s.nativeChart.chartType === 'line' || s.nativeChart.chartType === 'area') {
+        const ox = 72;
+        const oy = 160;
+        const cw = 396;
+        const ch = 290;
+        doc.setDrawColor(...borderRgb);
+        doc.line(ox, oy + ch, ox + cw, oy + ch);
+
+        const stepX = vals.length > 1 ? cw / (vals.length - 1) : cw;
+        doc.setDrawColor(...accentRgb);
+        doc.setLineWidth(2.2);
+        vals.forEach((v, i) => {
+          const px = ox + i * stepX;
+          const py = oy + ch - (Math.max(0, v) / maxVal) * ch;
+          if (i > 0) {
+            const prevX = ox + (i - 1) * stepX;
+            const prevY = oy + ch - (Math.max(0, vals[i - 1]) / maxVal) * ch;
+            doc.line(prevX, prevY, px, py);
+          }
+          doc.setFillColor(...accentRgb);
+          doc.circle(px, py, 3.5, 'F');
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(8.5);
+          doc.setTextColor(...textSecondaryRgb);
+          doc.text(sanitizePdfWinAnsi(labels[i] || '').slice(0, 12), px - 16, oy + ch + 18);
+        });
+      } else {
+        // Horizontal bars
+        labels.forEach((lbl, i) => {
+          const by = 152 + i * 54;
+          const v = vals[i] || 0;
+          const bw = Math.max(8, Math.round((Math.abs(v) / maxVal) * 280));
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(9);
+          doc.setTextColor(...textSecondaryRgb);
+          doc.text(sanitizePdfWinAnsi(lbl).slice(0, 18), 48, by + 15);
+          doc.setFillColor(...accentRgb);
+          doc.roundedRect(160, by, bw, 22, 3, 3, 'F');
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(9);
+          doc.setTextColor(...textPrimaryRgb);
+          doc.text(String(Math.round(v).toLocaleString()), 168 + bw, by + 15);
+        });
+      }
+
+      // Right Box: Key Takeaways
+      doc.setFillColor(...elevatedRgb);
+      doc.setDrawColor(...borderRgb);
+      doc.roundedRect(514, 96, 296, 434, 8, 8, 'FD');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(11);
+      doc.setTextColor(...accentRgb);
+      doc.text('Key Analytical Takeaways', 530, 122);
+
+      s.bullets.slice(0, 4).forEach((b, bIdx) => {
+        const by = 154 + bIdx * 88;
+        doc.setFillColor(...accentRgb);
+        doc.circle(532, by - 3, 2.5, 'F');
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9.5);
+        doc.setTextColor(...textPrimaryRgb);
+        const wrapped = doc.splitTextToSize(sanitizePdfWinAnsi(b), 258);
+        doc.text(wrapped.slice(0, 4), 542, by);
+      });
+    } else {
+      // Recommendations, Data Quality, Appendix
+      doc.setFillColor(...cardRgb);
+      doc.setDrawColor(...borderRgb);
+      doc.roundedRect(32, 96, PAGE_W - 64, 434, 8, 8, 'FD');
+
+      s.bullets.slice(0, 5).forEach((b, bIdx) => {
+        const by = 136 + bIdx * 76;
+        doc.setFillColor(...accentRgb);
+        doc.circle(52, by - 4, 3, 'F');
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(11);
+        doc.setTextColor(...textPrimaryRgb);
+        const wrapped = doc.splitTextToSize(sanitizePdfWinAnsi(b), PAGE_W - 120);
+        doc.text(wrapped.slice(0, 2), 64, by);
+      });
+    }
+
+    // Footer
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(...textSecondaryRgb);
+    doc.text(sanitizePdfWinAnsi(s.footerText).slice(0, 125), 32, PAGE_H - 18);
+  });
+
+  return {
+    doc,
+    pageCount: slides.length,
+    slides,
+  };
+}
+

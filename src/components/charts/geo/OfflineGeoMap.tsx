@@ -28,6 +28,7 @@ import {
   matchDatasetToGeoRegions,
   MatchedGeoRowSummary,
 } from './geoMatcher';
+import { humanizeColumnName } from '../../../analytics/engine';
 
 export type GeoMapMode = 'choropleth' | 'bubble' | 'shape';
 
@@ -273,10 +274,22 @@ export const OfflineGeoMap: React.FC<OfflineGeoMapProps> = ({
             </p>
           ) : (
             <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-              Location: <span className="font-medium text-[var(--text-primary)]">{activeLocCol || 'Auto'}</span>
+              Location:{' '}
+              <span
+                title={activeLocCol ? `Column: ${activeLocCol}` : 'Auto'}
+                className="font-medium text-[var(--text-primary)]"
+              >
+                {activeLocCol ? humanizeColumnName(activeLocCol) : 'Auto'}
+              </span>
               {activeMetricCol ? (
                 <>
-                  {' '}• Metric: <span className="font-medium text-[var(--text-primary)]">{activeMetricCol}</span>
+                  {' '}• Metric:{' '}
+                  <span
+                    title={`Column: ${activeMetricCol}`}
+                    className="font-medium text-[var(--text-primary)]"
+                  >
+                    {humanizeColumnName(activeMetricCol)}
+                  </span>
                 </>
               ) : null}
             </p>
@@ -534,36 +547,38 @@ export const OfflineGeoMap: React.FC<OfflineGeoMapProps> = ({
                   const cx = rawProj[0];
                   const cy = rawProj[1];
                   const text = `${m.feature.isoCode} · ${formatMapMetric(m.value)}`;
-                  const boxW = Math.max(46, text.length * 5.2 + 8);
-                  const boxH = 15;
+                  const boxW = Math.max(54, text.length * 5.8 + 10);
+                  const boxH = 16;
 
                   const candidateOffsets: Array<[number, number]> = [
                     [0, 0],
-                    [0, -18],
-                    [0, 18],
-                    [36, -12],
-                    [-36, -12],
-                    [38, 14],
-                    [-38, 14],
-                    [0, -32],
-                    [0, 32],
+                    [0, -20],
+                    [0, 20],
+                    [-40, -14],
+                    [40, -14],
+                    [-42, 16],
+                    [42, 16],
+                    [0, -36],
+                    [0, 36],
+                    [-54, 0],
+                    [54, 0],
                   ];
 
                   let chosenX = cx;
                   let chosenY = cy;
                   for (const [dx, dy] of candidateOffsets) {
                     const testX = Math.max(
-                      boxW / 2 + 4,
-                      Math.min(svgWidth - boxW / 2 - 4, cx + dx)
+                      boxW / 2 + 6,
+                      Math.min(svgWidth - boxW / 2 - 6, cx + dx)
                     );
                     const testY = Math.max(
-                      boxH / 2 + 6,
-                      Math.min(svgHeight - 36, cy + dy)
+                      boxH / 2 + 8,
+                      Math.min(svgHeight - 38, cy + dy)
                     );
                     const collides = placedBoxes.some(
                       (b) =>
-                        Math.abs(testX - b.x) < (boxW + b.w) / 2 + 4 &&
-                        Math.abs(testY - b.y) < (boxH + b.h) / 2 + 3
+                        Math.abs(testX - b.x) < (boxW + b.w) / 2 + 6 &&
+                        Math.abs(testY - b.y) < (boxH + b.h) / 2 + 5
                     );
                     if (!collides) {
                       chosenX = testX;
@@ -647,9 +662,16 @@ export const OfflineGeoMap: React.FC<OfflineGeoMapProps> = ({
                           <path
                             d={pathD}
                             fill={fillColor}
-                            fillOpacity={matched ? (mode === 'shape' ? 0.92 : 0.86) : 0.42}
-                            stroke={isSelected ? 'var(--text-primary)' : 'var(--border-subtle)'}
-                            strokeWidth={isSelected ? 2 : 0.75}
+                            fillOpacity={matched ? (mode === 'shape' ? 0.94 : 0.9) : 0.85}
+                            stroke={
+                              isSelected
+                                ? 'var(--text-primary)'
+                                : matched
+                                ? 'var(--bg-card)'
+                                : 'var(--text-muted)'
+                            }
+                            strokeOpacity={isSelected ? 1 : matched ? 0.95 : 0.45}
+                            strokeWidth={isSelected ? 2 : matched ? 0.95 : 0.65}
                             className="transition-opacity duration-150 hover:opacity-100"
                           />
                         </g>

@@ -61,7 +61,10 @@ import {
 import { ChartStudioVisual } from '../charts/ChartStudioVisual';
 import { detectGeographicColumns } from '../charts/geo/geoMatcher';
 import { GeoScopeId } from '../charts/geo/geoDataLazy';
-import { generatePresentationPptxBlob } from '../../engine/pptxGenerator';
+import {
+  generatePresentationPptxBlob,
+  generatePresentationPdfDoc,
+} from '../../engine/pptxGenerator';
 import { loadFeatureFlags, FeatureFlags } from '../../config/features';
 import { getKpiAssumptionDetails } from '../../analytics/kpiFormulaAudit';
 import { jsPDF } from 'jspdf';
@@ -576,6 +579,8 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
         datasetName: `${activePack.name} VIP Boardroom (${activeLayout.name})`,
         scope: 'pack',
         packId: activePack.id,
+        themeMode,
+        userTargets,
         rows: activeRows,
         columns: [],
       });
@@ -599,91 +604,21 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
   const handleExportVipPdf = () => {
     setExportStatus('Generating VIP PDF...');
     try {
-      const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
-      doc.setFillColor(15, 23, 42);
-      doc.rect(0, 0, 842, 595, 'F');
-      doc.setTextColor(248, 250, 252);
-      doc.setFontSize(20);
-      doc.text(`${activePack.name} — VIP Boardroom (${activeLayout.name})`, 40, 48);
-      doc.setFontSize(11);
-      doc.setTextColor(148, 163, 184);
-      doc.text(narrative.headline.slice(0, 115), 40, 72);
-
-      // KPI Band (includes real status words and target source labels)
-      const modeMap =
-        comparisonMode === 'target'
-          ? 'target'
-          : comparisonMode === 'last_year'
-          ? 'last_year'
-          : 'prev_period';
-      computedKpis.slice(0, 4).forEach((k, idx) => {
-        const def = activePack.kpis.find((d) => d.id === k.id) || activePack.kpis[idx];
-        const kEval = evaluateUnifiedKpiStatus({
-          kpiId: k.id,
-          actualValue: k.value,
-          favorableDirection: def?.favorableDirection || 'up',
-          packTarget: def?.target,
-          requiredRoles: def?.requiredRoles,
-          measureType: def?.measureType,
-          rows: filteredRows,
-          roleMapping: roleMap,
-          userTargets,
-          allowMappedBudgetColumn: false,
-          prevPeriodDeltaPct: k.deltaPct,
-          priorYearDeltaPct: k.priorYearDeltaPct ?? null,
-          comparisonMode: modeMap,
-        });
-        const x = 40 + idx * 192;
-        doc.setFillColor(30, 41, 59);
-        doc.roundedRect(x, 92, 182, 92, 8, 8, 'F');
-        doc.setFontSize(8.5);
-        doc.setTextColor(148, 163, 184);
-        const headerLine = kEval.statusLabel
-          ? `${k.label.slice(0, 18)} · ${kEval.statusLabel}`
-          : k.label.slice(0, 26);
-        doc.text(headerLine, x + 10, 110);
-        doc.setFontSize(17);
-        doc.setTextColor(248, 250, 252);
-        doc.text(String(k.formattedValue), x + 10, 134);
-        doc.setFontSize(8);
-        doc.setTextColor(148, 163, 184);
-        const targetLine =
-          kEval.hasTarget && kEval.targetValue !== null && kEval.attainmentPct !== null
-            ? `${kEval.targetSourceLabel || 'Target'} (${formatKpiMetric(kEval.targetValue, k.unit)}) · ${kEval.attainmentPct.toFixed(1)}%${
-                kEval.benchmarkTooLowHint ? ` · ${kEval.benchmarkTooLowHint}` : ''
-              }`
-            : 'No target set';
-        doc.text(targetLine.slice(0, 36), x + 10, 152);
-        const deltaLine = kEval.deltaEv.hasDelta
-          ? `${kEval.deltaEv.arrow} ${kEval.deltaEv.textLabel} ${kEval.comparisonSuffix}`
-          : 'Single period';
-        doc.text(deltaLine.slice(0, 36), x + 10, 168);
-      });
-
-      // 5-Line Executive Summary
-      doc.setFontSize(13);
-      doc.setTextColor(248, 250, 252);
-      doc.text('Auto-Generated 5-Line Executive Summary', 40, 206);
-      doc.setFontSize(10);
-      doc.setTextColor(203, 213, 225);
-      narrative.fiveLineSummary.forEach((line, idx) => {
-        doc.text(line.slice(0, 120), 40, 230 + idx * 22);
-      });
-
-      // Prescriptive Actions
-      doc.setFontSize(13);
-      doc.setTextColor(248, 250, 252);
-      doc.text('What To Do Next — Prescriptive Leadership Actions', 40, 365);
-      doc.setFontSize(10);
-      prescriptiveActions.forEach((act, idx) => {
-        doc.text(`${act.priority}: ${act.title} — ${act.detail}`.slice(0, 120), 40, 390 + idx * 22);
+      const { doc, pageCount } = generatePresentationPdfDoc({
+        datasetName: `${activePack.name} VIP Boardroom (${activeLayout.name})`,
+        scope: 'pack',
+        packId: activePack.id,
+        themeMode,
+        userTargets,
+        rows: activeRows,
+        columns: [],
       });
 
       const filename = `VIP-Boardroom-${activePack.id}-${selectedLayoutId}.pdf`;
       const pdfBlob = doc.output('blob');
       const url = URL.createObjectURL(pdfBlob);
       doc.save(filename);
-      recordDownloadFeedback(filename, url, 'PDF', 'VIP PDF downloaded');
+      recordDownloadFeedback(filename, url, 'PDF', `VIP PDF downloaded (${pageCount} pages)`);
     } catch (err: any) {
       setExportStatus(`PDF error: ${err?.message || 'Failed'}`);
     }

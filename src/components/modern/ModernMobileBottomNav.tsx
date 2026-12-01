@@ -25,23 +25,29 @@ import { loadFeatureFlags } from '../../config/features';
  * Height is capped at 56px (<7% of 812px viewport) with >=44px touch targets.
  */
 export const ModernMobileBottomNav: React.FC = () => {
-  const { currentTab, setCurrentTab } = usePlatform();
+  const { currentTab, setCurrentTab, setIsSidebarOpen } = usePlatform();
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const flags = loadFeatureFlags();
 
   const primaryTabs: {
     id: NavigationTab;
     label: string;
+    ariaLabel?: string;
     icon: React.ComponentType<{ className?: string }>;
   }[] = [
-    { id: 'upload', label: 'Upload', icon: UploadCloud },
-    { id: 'cleaning', label: 'Clean', icon: Wand2 },
+    {
+      id: 'executive_dashboard',
+      label: 'Overview',
+      ariaLabel: 'Overview — Executive Dashboard',
+      icon: LayoutDashboard,
+    },
     {
       id: flags.analyticsPacks ? 'analytics_packs' : 'analysis',
       label: flags.analyticsPacks ? 'Packs' : 'Analyze',
       icon: flags.analyticsPacks ? Layers : TrendingUp,
     },
-    { id: 'executive_dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'upload', label: 'Upload', icon: UploadCloud },
+    { id: 'cleaning', label: 'Clean', icon: Wand2 },
     { id: 'reports', label: 'Reports', icon: FileText },
   ];
 
@@ -50,6 +56,8 @@ export const ModernMobileBottomNav: React.FC = () => {
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }[] = [
+    { id: 'executive_dashboard', label: 'Executive Dashboard', icon: LayoutDashboard },
+    { id: 'analytics_packs', label: 'Analytics Packs', icon: Layers },
     { id: 'ai_insights', label: 'Ask Your Data AI', icon: Sparkles },
     { id: 'export_center', label: 'Export Center', icon: FolderDown },
     { id: 'quality', label: 'Data Quality Auditor', icon: ShieldAlert },
@@ -68,7 +76,7 @@ export const ModernMobileBottomNav: React.FC = () => {
         role="navigation"
         aria-label="Mobile Navigation Bar"
         data-testid="mobile-bottom-nav"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-layer-sticky h-14 bg-card/95 backdrop-blur-md border-t border-subtle px-1.5 flex items-center justify-around shadow-lg"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-layer-sticky h-14 bg-card/95 backdrop-blur-md border-t border-subtle px-1 flex items-center justify-around shadow-lg"
       >
         {primaryTabs.map((tab) => {
           const isActive = currentTab === tab.id;
@@ -79,17 +87,22 @@ export const ModernMobileBottomNav: React.FC = () => {
               key={tab.id}
               type="button"
               data-testid={`mobile-bottom-tab-${tab.id}`}
-              onClick={() => setCurrentTab(tab.id)}
-              aria-label={`Mobile nav: ${tab.label}`}
+              onClick={() => {
+                setIsSidebarOpen(false);
+                setIsDrawerOpen(false);
+                setCurrentTab(tab.id);
+              }}
+              title={tab.ariaLabel || tab.label}
+              aria-label={tab.ariaLabel || `Mobile nav: ${tab.label}`}
               aria-current={isActive ? 'page' : undefined}
-              className={`flex flex-col items-center justify-center gap-0.5 min-w-[48px] min-h-[44px] rounded-xl px-1.5 text-xs font-medium transition-colors cursor-pointer ${
+              className={`flex flex-col items-center justify-center gap-0.5 min-w-[48px] min-h-[44px] rounded-xl px-1 text-[11px] font-medium transition-colors cursor-pointer ${
                 isActive
                   ? 'text-accent font-bold bg-accent-soft'
                   : 'text-secondary hover:text-primary'
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" />
-              <span className="truncate max-w-[58px] leading-none">{tab.label}</span>
+              <span className="whitespace-nowrap leading-none">{tab.label}</span>
             </button>
           );
         })}

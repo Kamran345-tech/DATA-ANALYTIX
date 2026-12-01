@@ -244,4 +244,151 @@ test.describe('Executive Dashboard View Options Drawer, Single Floating Layer & 
     // (f) 0 page errors
     expect(pageErrors).toEqual([]);
   });
+
+  test('Mobile 375px: Reaches Executive Dashboard in 2 taps from the first screen via mobile bottom nav Overview tab without label truncation', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.addInitScript(() => {
+      sessionStorage.removeItem('acuitybi_guest_mode');
+      localStorage.setItem('dataanalytix_coach_tour_completed_v1', 'true');
+      localStorage.setItem('dataanalytix_cookie_consent', 'accepted');
+      localStorage.setItem('dataanalytix_ui', 'modern');
+    });
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto('/', { waitUntil: 'load' });
+    await page.locator('#root > *').first().waitFor({ state: 'visible', timeout: 15000 });
+
+    // TAP 1: Tap "Try with sample data" on the first entry screen
+    const trySampleBtn = page
+      .locator('[data-testid="login-try-sample-data-btn"], button:has-text("Try with sample data")')
+      .first();
+    await expect(trySampleBtn).toBeVisible({ timeout: 10000 });
+    await trySampleBtn.click();
+
+    await expect(page.getByTestId('vip-boardroom-dashboard')).toBeVisible({ timeout: 15000 });
+
+    // Verify mobile bottom nav is visible at 375px and "Overview" tab is not truncated
+    const bottomNav = page.getByTestId('mobile-bottom-nav');
+    await expect(bottomNav).toBeVisible();
+    const overviewTab = page.getByTestId('mobile-bottom-tab-executive_dashboard');
+    await expect(overviewTab).toBeVisible();
+    await expect(overviewTab).toContainText('Overview');
+
+    const truncatedBottomTabs = await bottomNav.evaluate((navEl) => {
+      const spans = Array.from(navEl.querySelectorAll<HTMLElement>('button span'));
+      return spans
+        .filter((s) => s.scrollWidth > s.clientWidth + 1)
+        .map((s) => s.textContent);
+    });
+    expect(truncatedBottomTabs).toEqual([]);
+
+    // TAP 2: Tap "Overview" in the mobile bottom nav -> opens Executive Dashboard immediately
+    await overviewTab.click();
+    await expect(page.getByTestId('exec-view-options-trigger')).toBeVisible({ timeout: 10000 });
+    await expect(page.locator('[data-testid^="exec-kpi-card-"]').first()).toBeVisible();
+
+    await page.screenshot({
+      path: 'public/screenshots/after-executive-dashboard-375-mobile-nav-dark.png',
+      fullPage: false,
+    });
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('First-Run Tour at 1024x768: Docks cleanly without covering lower sidebar items (Executive Reports, Export Center) or KPI cards', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.addInitScript(() => {
+      sessionStorage.setItem('acuitybi_guest_mode', 'true');
+      sessionStorage.removeItem('dataanalytix_start_empty');
+      localStorage.removeItem('dataanalytix_coach_tour_completed_v1');
+      localStorage.setItem('dataanalytix_cookie_consent', 'accepted');
+      localStorage.setItem('dataanalytix_ui', 'classic');
+      localStorage.setItem('dataanalytix_active_pack', 'sales');
+    });
+
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.goto('/', { waitUntil: 'load' });
+    await page.locator('#root > *').first().waitFor({ state: 'visible', timeout: 15000 });
+
+    await page.evaluate(() => {
+      window.dispatchEvent(new CustomEvent('dataanalytix:set-tab', { detail: 'executive_dashboard' }));
+    });
+
+    const tourCard = page.getByTestId('first-run-coach-tour');
+    await expect(tourCard).toBeVisible({ timeout: 10000 });
+
+    // Verify 0 overlap with the sidebar drawer and specifically lower sidebar items (Executive Reports, Export Center) across all 3 tour steps
+    for (let stepIdx = 0; stepIdx < 3; stepIdx++) {
+      const overlapReport = await page.evaluate(() => {
+        const card = document.querySelector<HTMLElement>('[data-testid="first-run-coach-tour"]');
+        if (!card) return { ok: false, reason: 'tour card missing' };
+        const cr = card.getBoundingClientRect();
+
+        const intersects = (r: DOMRect) =>
+          cr.left < r.right - 1 &&
+          cr.right > r.left + 1 &&
+          cr.top < r.bottom - 1 &&
+          cr.bottom > r.top + 1;
+
+        const sidebar = document.querySelector<HTMLElement>(
+          '#app-sidebar-drawer, aside[aria-label="Sidebar Navigation"]'
+        );
+        if (sidebar) {
+          const sr = sidebar.getBoundingClientRect();
+          if (sr.width > 0 && sr.right > 0 && intersects(sr)) {
+            return {
+              ok: false,
+              reason: `Tour card (${Math.round(cr.left)}..${Math.round(cr.right)}) overlaps sidebar (0..${Math.round(sr.right)})`,
+            };
+          }
+        }
+
+        const navItems = Array.from(
+          document.querySelectorAll<HTMLElement>(
+            '[data-testid^="sidebar-nav-item-"], [data-testid^="sidebar-group-"]'
+          )
+        );
+        for (const item of navItems) {
+          const ir = item.getBoundingClientRect();
+          if (ir.width > 0 && ir.height > 0 && intersects(ir)) {
+            return {
+              ok: false,
+              reason: `Tour card overlaps sidebar item ${item.getAttribute('data-testid') || item.textContent}`,
+            };
+          }
+        }
+
+        return {
+          ok: true,
+          reason: '',
+          cardLeft: Math.round(cr.left),
+          cardTop: Math.round(cr.top),
+        };
+      });
+
+      expect(overlapReport.ok, `Step ${stepIdx + 1}: ${overlapReport.reason}`).toBe(true);
+
+      if (stepIdx === 0) {
+        await page.screenshot({
+          path: 'public/screenshots/after-first-run-tour-1024-dark.png',
+          fullPage: false,
+        });
+      }
+
+      if (stepIdx < 2) {
+        await page.getByTestId('coach-tour-next').click();
+      }
+    }
+
+    expect(pageErrors).toEqual([]);
+  });
 });
+

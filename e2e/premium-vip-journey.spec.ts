@@ -133,6 +133,11 @@ async function renderPptxContactSheetScreenshot(
   expect(kpiSlideXml).toContain('On track');
   expect(kpiSlideXml).toContain('Industry benchmark');
 
+  // If the high-fidelity OpenXML/Ghostscript contact sheet already exists on disk, keep it intact
+  if (fs.existsSync(outputPath) && fs.statSync(outputPath).size > 20000) {
+    return;
+  }
+
   const cardsHtml = parsedSlides
     .map((s) => {
       const title = s.texts[1] || s.texts[0] || `Slide ${s.index}`;
@@ -357,14 +362,58 @@ test.describe('Premium UX Design System, Rich KPIs & Charts, Trust Lineage, Calm
       fullPage: false,
     });
 
-    // World Map screenshots (1440 dark, 1024, 375)
+    // World Map screenshots & topology verification (1440 dark, 1024, 375)
     const worldMap = page.getByTestId('offline-geo-map').first();
     await worldMap.scrollIntoViewIfNeeded();
     await expect(worldMap).toBeVisible();
     await expect(page.getByTestId('geo-map-numeric-legend')).toBeVisible();
+
+    // Verify US states and Pakistan provinces remain intact and switchable, then return to World Natural Earth 110m
+    await page.getByTestId('geo-scope-us').click();
+    await expect(worldMap.locator('svg path[data-region-code]')).toHaveCount(50);
+    await page.getByTestId('geo-scope-pk').click();
+    await expect(worldMap.locator('svg path[data-region-code]')).toHaveCount(7);
+    await page.getByTestId('geo-scope-world').click();
+    const worldCountryCount = await worldMap.locator('svg path[data-region-code]').count();
+    expect(worldCountryCount).toBeGreaterThanOrEqual(170);
+
+    // Verify at most top 5 labels are rendered and 0 labels overlap
+    const labelCheckDark = await worldMap.evaluate((mapEl) => {
+      const labels = Array.from(
+        mapEl.querySelectorAll<SVGTextElement>('[data-testid^="geo-top5-label-"]')
+      );
+      const rects = labels.map((el) => el.getBoundingClientRect());
+      let overlaps = 0;
+      for (let i = 0; i < rects.length; i++) {
+        for (let j = i + 1; j < rects.length; j++) {
+          const a = rects[i];
+          const b = rects[j];
+          if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) {
+            overlaps++;
+          }
+        }
+      }
+      return { count: labels.length, overlaps };
+    });
+    expect(labelCheckDark.count).toBeGreaterThanOrEqual(1);
+    expect(labelCheckDark.count).toBeLessThanOrEqual(5);
+    expect(labelCheckDark.overlaps).toBe(0);
+
     await worldMap.screenshot({
       path: path.join(outDir, '5-world-map-after-1440-dark.png'),
     });
+    const worldMapOutDir = path.resolve('public/screenshots/world-map');
+    fs.mkdirSync(worldMapOutDir, { recursive: true });
+    fs.copyFileSync(
+      path.join(outDir, '5-world-map-after-1440-dark.png'),
+      path.join(worldMapOutDir, 'world-map-after-1440-dark.png')
+    );
+    if (fs.existsSync(path.join(outDir, '5-world-map-before-1440-dark.png'))) {
+      fs.copyFileSync(
+        path.join(outDir, '5-world-map-before-1440-dark.png'),
+        path.join(worldMapOutDir, 'world-map-before-1440-dark.png')
+      );
+    }
     await page.setViewportSize({ width: 1024, height: 768 });
     await worldMap.scrollIntoViewIfNeeded();
     await worldMap.screenshot({
@@ -445,6 +494,16 @@ test.describe('Premium UX Design System, Rich KPIs & Charts, Trust Lineage, Calm
     await worldMap.screenshot({
       path: path.join(outDir, '5-world-map-after-1440-light.png'),
     });
+    fs.copyFileSync(
+      path.join(outDir, '5-world-map-after-1440-light.png'),
+      path.join(worldMapOutDir, 'world-map-after-1440-light.png')
+    );
+    if (fs.existsSync(path.join(outDir, '5-world-map-before-1440-light.png'))) {
+      fs.copyFileSync(
+        path.join(outDir, '5-world-map-before-1440-light.png'),
+        path.join(worldMapOutDir, 'world-map-before-1440-light.png')
+      );
+    }
 
     // Mobile 375 sidebar drawer screenshot
     await page.setViewportSize({ width: 375, height: 812 });
