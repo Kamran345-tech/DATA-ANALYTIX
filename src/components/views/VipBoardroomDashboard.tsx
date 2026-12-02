@@ -1814,7 +1814,11 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
           />
         </div>
 
-        <div className="lg:col-span-6 flex flex-col">
+        <div
+          className={`lg:col-span-6 flex flex-col ${
+            activeLayout.secondaryVisual === 'key_influencers' ? 'self-start h-auto' : ''
+          }`}
+        >
           <ChartStudioVisual
             visualType={activeLayout.secondaryVisual}
             rows={filteredRows}
@@ -1842,7 +1846,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
             : ''
         }`}
       >
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
           {shouldShowGeo && (
             <div className="lg:col-span-7 flex flex-col">
               <ChartStudioVisual
@@ -1861,7 +1865,11 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
             </div>
           )}
 
-          <div className={`${shouldShowGeo ? 'lg:col-span-5' : 'lg:col-span-12'} flex flex-col`}>
+          <div
+            className={`${
+              shouldShowGeo ? 'lg:col-span-5' : 'lg:col-span-12'
+            } flex flex-col self-start h-auto`}
+          >
             <ChartStudioVisual
               visualType="key_influencers"
               rows={filteredRows}

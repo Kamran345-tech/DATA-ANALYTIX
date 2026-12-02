@@ -423,8 +423,10 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
 
     return (
       <div
-        className={`rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 flex flex-col gap-3 ${
-          influencers.insufficientSample ? 'h-auto self-start' : 'justify-between h-full'
+        className={`w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] flex flex-col ${
+          influencers.insufficientSample
+            ? 'p-3.5 gap-2 h-auto self-start'
+            : 'p-4 gap-3 justify-between h-full'
         }`}
         data-testid="visual-key-influencers"
       >
@@ -450,9 +452,9 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
         </div>
 
         {influencers.insufficientSample ? (
-          <div className="flex flex-col gap-2.5">
+          <div className="flex flex-col gap-2">
             <div
-              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-3 py-2 text-xs space-y-1"
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-2.5 py-1.5 text-xs space-y-0.5"
               data-testid="key-influencers-insufficient"
             >
               <div className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
@@ -463,20 +465,20 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
                 </span>
               </div>
               <p className="text-[11px] text-[var(--text-secondary)] leading-snug">
-                Statistical lift requires ≥30 rows (3+ segments with ≥5 rows). Observed segment contribution below:
+                Statistical lift requires ≥30 rows (3+ segments with ≥5 rows). Observed segment contribution:
               </p>
             </div>
 
             {/* Compact Observed Segment Contribution Breakdown sized tightly to content */}
             <div
-              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/35 p-3 space-y-2"
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/35 px-2.5 py-2 space-y-1.5"
               data-testid="key-influencers-observed-breakdown"
             >
-              <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--text-secondary)] uppercase tracking-wider">
+              <div className="flex items-center justify-between text-[10px] font-semibold text-[var(--text-secondary)] uppercase tracking-wider">
                 <span>Observed {categoryCol} contribution</span>
                 <span>Share of {metricCol}</span>
               </div>
-              <div className="space-y-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1.5">
                 {observedSegments.map((seg, idx) => {
                   const sharePct = (seg.displayValue / totalSum) * 100;
                   const segMean = seg.displayValue / Math.max(1, seg.count);
@@ -485,23 +487,23 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
                       ? segMean / influencers.baselineMean
                       : 1;
                   return (
-                    <div key={seg.category} className="space-y-1 text-xs">
-                      <div className="flex items-center justify-between gap-2">
+                    <div key={seg.category} className="space-y-0.5 text-[11px]">
+                      <div className="flex items-center justify-between gap-1.5">
                         <span
                           className="font-medium text-[var(--text-primary)] truncate"
                           title={`${seg.category} (${seg.count} rows)`}
                         >
                           {seg.category}{' '}
-                          <span className="text-[11px] text-[var(--text-secondary)]">
+                          <span className="text-[10px] text-[var(--text-secondary)]">
                             ({seg.count}r)
                           </span>
                         </span>
                         <span className="font-mono text-[var(--text-primary)] shrink-0">
-                          {fmtCompact(seg.displayValue)} ({sharePct.toFixed(1)}% ·{' '}
-                          {vsBaseRatio.toFixed(2)}x avg)
+                          {fmtCompact(seg.displayValue)} ({sharePct.toFixed(0)}% ·{' '}
+                          {vsBaseRatio.toFixed(1)}x)
                         </span>
                       </div>
-                      <div className="w-full h-2 rounded-full bg-[var(--bg-card)] overflow-hidden">
+                      <div className="w-full h-1.5 rounded-full bg-[var(--bg-card)] overflow-hidden">
                         <div
                           className="h-full rounded-full"
                           style={{

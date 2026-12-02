@@ -1347,6 +1347,20 @@ function aggregateChartRows(
     result.push(out);
   }
 
+  const keys = Array.from(groups.keys());
+  const dateLikeCount = keys.filter((k) =>
+    /^(?:\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?|\d{4}[-/\s]*Q[1-4]|Q[1-4][-/\s']*\d{2,4})$/i.test(
+      k.trim()
+    )
+  ).length;
+  if (keys.length >= 2 && dateLikeCount / keys.length >= 0.6) {
+    result.sort((a, b) =>
+      String(a[xCol] ?? '').localeCompare(String(b[xCol] ?? ''), undefined, {
+        numeric: true,
+      })
+    );
+  }
+
   return result.slice(0, 24);
 }
 

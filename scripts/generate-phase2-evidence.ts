@@ -436,13 +436,13 @@ function renderOpenXmlChartSvg(chart: ParsedXmlChart, isLight: boolean): string 
         .slice(0, serCount)
         .map((ser, sIdx) => {
           const v = ser.values[i] || 0;
-          const bw = Math.max(3, Math.round((Math.abs(v) / maxVal) * 145));
+          const bw = Math.max(3, Math.round((Math.abs(v) / maxVal) * 138));
           const bh = Math.max(4, Math.floor((rowH - 2) / serCount));
           const by = yBase + sIdx * (bh + 1);
-          return `<rect x="78" y="${by}" width="${bw}" height="${bh}" rx="2" fill="${ser.color}" />`;
+          return `<rect x="86" y="${by}" width="${bw}" height="${bh}" rx="2" fill="${ser.color}" />`;
         })
         .join('');
-      return `<text x="74" y="${yBase + rowH * 0.65}" fill="${textCol}" font-size="8" text-anchor="end" font-family="Inter,sans-serif">${escapeHtml(c.slice(0, 13))}</text>${serBars}`;
+      return `<text x="82" y="${yBase + rowH * 0.65}" fill="${textCol}" font-size="7.5" text-anchor="end" font-family="Inter,sans-serif">${escapeHtml(c.slice(0, 16))}</text>${serBars}`;
     })
     .join('');
   return `<svg viewBox="0 0 260 125" style="width:100%;height:100%;display:block;">${barsSvg}</svg>`;
@@ -560,9 +560,10 @@ async function renderContactSheetFromPptxZip(
         }
 
         if (paraTextHtml) {
+          const paraPx = Math.max(5.2, Number((maxPt * 0.34).toFixed(1)));
           const bulletPrefix = isBullet ? `<span style="color:${accent};font-size:6.5px;margin-right:2px;">&bull;</span>` : '';
           parasHtml.push(
-            `<div style="text-align:${textAlign};line-height:1.12;margin-bottom:0.5px;word-break:break-word;">${bulletPrefix}${paraTextHtml}</div>`
+            `<div style="font-size:${paraPx}px;text-align:${textAlign};line-height:1.15;margin-bottom:0.5px;word-break:break-word;">${bulletPrefix}${paraTextHtml}</div>`
           );
         }
       }

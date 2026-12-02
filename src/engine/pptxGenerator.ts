@@ -10,6 +10,7 @@ import {
   detectAnomalies,
   evaluateKpiDelta,
   evaluateUnifiedKpiStatus,
+  resolveKpiSourceDisplay,
   validateChartTitleAndSeries,
   inferMeasureType,
   MeasureType,
@@ -105,6 +106,8 @@ export interface PresentationSlideKpiItem {
   attainmentPct?: number | null;
   benchmarkTooLowHint?: string | null;
   targetSummaryText?: string;
+  mappedColumns?: string[];
+  mappedColumn?: string;
   measureType?: MeasureType;
   source?: string;
   formulaText?: string;
@@ -225,20 +228,189 @@ export const MAX_TITLE_CHARS = 105;
 export const MAX_SOWHAT_CHARS = 145;
 export const MIN_PPTX_FONT_PT = 14;
 
+const MONTH_INDEX_MAP: Record<string, number> = {
+  jan: 0,
+  january: 0,
+  feb: 1,
+  february: 1,
+  mar: 2,
+  march: 2,
+  apr: 3,
+  april: 3,
+  may: 4,
+  jun: 5,
+  june: 5,
+  jul: 6,
+  july: 6,
+  aug: 7,
+  august: 7,
+  sep: 8,
+  sept: 8,
+  september: 8,
+  oct: 9,
+  october: 9,
+  nov: 10,
+  november: 10,
+  dec: 11,
+  december: 11,
+};
+
+export function parseChronologicalSortKey(raw: string): number | null {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+
+  const isoMatch = s.match(/^(\d{4})[-/](\d{1,2})(?:[-/](\d{1,2}))?$/);
+  if (isoMatch) {
+    const y = Number(isoMatch[1]);
+    const m = Number(isoMatch[2]);
+    const d = isoMatch[3] ? Number(isoMatch[3]) : 1;
+    return Date.UTC(y, Math.max(0, m - 1), d);
+  }
+
+  const yqMatch = s.match(/^(\d{4})[-/\s]*Q([1-4])$/i);
+  if (yqMatch) {
+    return Date.UTC(Number(yqMatch[1]), (Number(yqMatch[2]) - 1) * 3, 1);
+  }
+  const qyMatch = s.match(/^Q([1-4])[-/\s']*(\d{2,4})$/i);
+  if (qyMatch) {
+    const rawY = Number(qyMatch[2]);
+    const y = rawY < 100 ? 2000 + rawY : rawY;
+    return Date.UTC(y, (Number(qyMatch[1]) - 1) * 3, 1);
+  }
+
+  const myMatch = s.match(/^([A-Za-z]{3,9})(?:[\s\-',/]+(\d{2,4}))?$/);
+  if (myMatch) {
+    const mIdx = MONTH_INDEX_MAP[myMatch[1].toLowerCase()];
+    if (mIdx !== undefined) {
+      const rawY = myMatch[2] ? Number(myMatch[2]) : 2025;
+      const y = rawY < 100 ? 2000 + rawY : rawY;
+      return Date.UTC(y, mIdx, 1);
+    }
+  }
+
+  const ymWordMatch = s.match(/^(\d{4})[\s\-/]+([A-Za-z]{3,9})$/);
+  if (ymWordMatch) {
+    const mIdx = MONTH_INDEX_MAP[ymWordMatch[2].toLowerCase()];
+    if (mIdx !== undefined) {
+      return Date.UTC(Number(ymWordMatch[1]), mIdx, 1);
+    }
+  }
+
+  const wpMatch = s.match(/^(?:W|Wk|Week|P|Period)\s*(\d+)$/i);
+  if (wpMatch) {
+    return Number(wpMatch[1]);
+  }
+
+  return null;
+}
+
+export function isDateCategoryAxis(
+  catField: string,
+  categories: string[],
+  mappedDateCol?: string,
+  columns?: ColumnProfile[]
+): boolean {
+  if (!catField) return false;
+  if (mappedDateCol && catField.toLowerCase() === mappedDateCol.toLowerCase()) {
+    return true;
+  }
+  const colProfile = columns?.find(
+    (c) => c.name.toLowerCase() === catField.toLowerCase()
+  );
+  if (colProfile?.dataType === 'date') {
+    return true;
+  }
+  if (
+    /^(date|month|period|quarter|year|week|day|timestamp|fiscal_period|cohort_month|order_date|close_date|hire_date|admission_date|transaction_date)$/i.test(
+      catField.trim()
+    ) ||
+    /(?:^|_)(?:date|month|quarter|week)(?:$|_)/i.test(catField.trim())
+  ) {
+    return true;
+  }
+  const nonEmpty = categories
+    .map((c) => String(c || '').trim())
+    .filter(Boolean);
+  if (nonEmpty.length >= 2) {
+    const dateHits = nonEmpty.filter(
+      (c) => parseChronologicalSortKey(c) !== null
+    ).length;
+    if (dateHits / nonEmpty.length >= 0.6) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function compareChronologicalCategories(a: string, b: string): number {
+  const ka = parseChronologicalSortKey(a);
+  const kb = parseChronologicalSortKey(b);
+  if (ka !== null && kb !== null && ka !== kb) {
+    return ka - kb;
+  }
+  return String(a).localeCompare(String(b), undefined, { numeric: true });
+}
+
 /**
  * Text-fit engine (Part A1):
- * Shortens and cleans text to fit within its designated slide bounding box without shrinking below 14pt or overflowing.
+ * Shortens and cleans text to fit within its designated slide bounding box without shrinking below 14pt,
+ * overflowing, or ending in "..." / "…" ellipsis.
  */
 export function fitTextToLimit(text: string, maxChars = MAX_BULLET_CHARS): string {
   const cleaned = String(text || '')
+    .replace(/\.{2,}|…/g, '')
     .replace(/\s+/g, ' ')
     .trim();
   if (cleaned.length <= maxChars) return cleaned;
-  // Cut cleanly at word boundary before maxChars - 1
-  const slice = cleaned.slice(0, maxChars - 1);
-  const lastSpace = slice.lastIndexOf(' ');
-  const base = lastSpace > maxChars * 0.6 ? slice.slice(0, lastSpace) : slice;
-  return `${base.replace(/[.,;:\-–—]+$/, '')}…`;
+
+  const endsWithPeriod = cleaned.endsWith('.');
+
+  // 1. Strip inline math formula parentheticals first if present
+  const withoutMathParens = cleaned
+    .replace(/\s*\([^)]*[=/*+\-][^)]*\)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (withoutMathParens.length > 0 && withoutMathParens.length <= maxChars) {
+    if (endsWithPeriod && !withoutMathParens.endsWith('.')) {
+      const cleanBase = withoutMathParens.replace(/[.,;:\-–—]+$/, '');
+      return cleanBase.length + 1 <= maxChars ? `${cleanBase}.` : cleanBase;
+    }
+    return withoutMathParens;
+  }
+
+  const candidate =
+    withoutMathParens.length >= maxChars * 0.55 ? withoutMathParens : cleaned;
+  const reserve = endsWithPeriod ? 1 : 0;
+  const limit = Math.max(12, maxChars - reserve);
+  const slice = candidate.slice(0, limit);
+
+  const clauseBoundary = Math.max(
+    slice.lastIndexOf('; '),
+    slice.lastIndexOf(' — '),
+    slice.lastIndexOf(' · '),
+    slice.lastIndexOf(', ')
+  );
+  let base: string;
+  if (clauseBoundary > limit * 0.6) {
+    base = slice.slice(0, clauseBoundary);
+  } else {
+    const lastSpace = slice.lastIndexOf(' ');
+    base = lastSpace > limit * 0.55 ? slice.slice(0, lastSpace) : slice;
+  }
+
+  base = base
+    .replace(/[.,;:\-–—]+$/, '')
+    .replace(
+      /\s+\b(to|for|with|and|or|by|in|on|at|of|from|across|toward|via|into|the|a|an|vs|is|are)$/i,
+      ''
+    )
+    .replace(/[.,;:\-–—]+$/, '')
+    .trim();
+
+  if (endsWithPeriod && base.length + 1 <= maxChars && !/[.!?]$/.test(base)) {
+    return `${base}.`;
+  }
+  return base;
 }
 
 export function fitSlideBullets(
@@ -305,7 +477,8 @@ export function formatActionableRecommendationBullet(
 }
 
 /**
- * Estimates whether any text box on a slide overflows its bounding box or collides with the footer (Part A1 & A9).
+ * Estimates whether any text box on a slide overflows its bounding box, collides with the footer,
+ * or contains ellipsized text ("..." or "…") (Part A1 & A9).
  */
 export function estimateSlideOverflow(slide: PresentationSlideSpec): {
   hasOverflow: boolean;
@@ -313,6 +486,21 @@ export function estimateSlideOverflow(slide: PresentationSlideSpec): {
   details: string[];
 } {
   const details: string[] = [];
+
+  const checkEllipsis = (fieldLabel: string, value?: string | null) => {
+    if (!value) return;
+    if (value.includes('...') || value.includes('…')) {
+      details.push(
+        `Slide ${slide.slideNumber} (${slide.kind}) has ellipsized text in ${fieldLabel}: "${value}"`
+      );
+    }
+  };
+
+  checkEllipsis('title', slide.title);
+  checkEllipsis('soWhat', slide.soWhat);
+  checkEllipsis('subtitle', slide.subtitle);
+  checkEllipsis('chartTitle', slide.chartTitle);
+  checkEllipsis('footerText', slide.footerText);
 
   if (slide.title.length > MAX_TITLE_CHARS + 5) {
     details.push(
@@ -340,11 +528,36 @@ export function estimateSlideOverflow(slide: PresentationSlideSpec): {
   }
 
   slide.bullets.forEach((b, idx) => {
+    checkEllipsis(`bullet[${idx + 1}]`, b);
     if (b.length > MAX_BULLET_CHARS) {
       details.push(
         `Slide ${slide.slideNumber} (${slide.kind}) bullet ${idx + 1} length ${b.length} exceeds ${MAX_BULLET_CHARS} chars`
       );
     }
+  });
+
+  (slide.lensBullets || []).forEach((lb, idx) => {
+    checkEllipsis(`lensBullet[${idx + 1}]`, lb.text);
+  });
+
+  (slide.headlineMetrics || []).forEach((m, idx) => {
+    checkEllipsis(`headlineMetrics[${idx}].label`, m.label);
+    checkEllipsis(`headlineMetrics[${idx}].value`, m.value);
+    checkEllipsis(`headlineMetrics[${idx}].delta`, m.delta);
+    checkEllipsis(`headlineMetrics[${idx}].statusLabel`, m.statusLabel);
+    checkEllipsis(
+      `headlineMetrics[${idx}].targetSummaryText`,
+      m.targetSummaryText
+    );
+  });
+
+  (slide.kpis || []).forEach((k, idx) => {
+    checkEllipsis(`kpis[${idx}].label`, k.label);
+    checkEllipsis(`kpis[${idx}].formattedValue`, k.formattedValue);
+    checkEllipsis(`kpis[${idx}].deltaTextLabel`, k.deltaTextLabel);
+    checkEllipsis(`kpis[${idx}].statusLabel`, k.statusLabel);
+    checkEllipsis(`kpis[${idx}].targetSummaryText`, k.targetSummaryText);
+    checkEllipsis(`kpis[${idx}].mappedColumn`, k.mappedColumn);
   });
 
   // Estimate vertical height in inches for right-panel or full-width bullet box
@@ -406,6 +619,49 @@ function formatDeltaPhrase(
   const ev = evaluateKpiDelta(deltaPercent, goodDirection);
   if (!ev.hasDelta) return '';
   return ` (${ev.textLabel} vs prior period)`;
+}
+
+function buildConciseKpiTakeawayBullet(
+  prefix: string | null,
+  k: PresentationSlideKpiItem,
+  includeTrailingDeltaParen = false
+): string {
+  const deltaEv = evaluateKpiDelta(k.deltaPercent, k.goodDirection);
+  const deltaPart =
+    !includeTrailingDeltaParen && deltaEv.hasDelta ? ` (${deltaEv.textLabel})` : '';
+  const trailingDelta =
+    includeTrailingDeltaParen && k.deltaTextLabel
+      ? ` (${k.deltaTextLabel})`
+      : '';
+  const statusPart = k.statusLabel ? ` [${k.statusLabel}]` : '';
+  const fullTarget = k.targetSummaryText || 'No target set';
+  const lead = prefix ? `${prefix}: ${k.label} at ` : `${k.label}: `;
+
+  const fullCandidate = `${lead}${k.formattedValue}${deltaPart}${statusPart} · ${fullTarget}${trailingDelta}${
+    includeTrailingDeltaParen ? '' : '.'
+  }`;
+  if (fullCandidate.length <= MAX_BULLET_CHARS) return fullCandidate;
+
+  const compactTarget =
+    k.targetSourceLabel && k.targetValue !== null && k.targetValue !== undefined
+      ? k.benchmarkTooLowHint
+        ? `${k.targetSourceLabel} (${formatCompactMetric(k.targetValue, k.unit)}) · ${k.benchmarkTooLowHint}`
+        : `${k.targetSourceLabel} (${formatCompactMetric(k.targetValue, k.unit)}) · ${(k.attainmentPct ?? 100).toFixed(1)}%`
+      : 'No target set';
+
+  const compactWithPrefix = `${lead}${k.formattedValue}${deltaPart}${statusPart} · ${compactTarget}${trailingDelta}${
+    includeTrailingDeltaParen ? '' : '.'
+  }`;
+  if (compactWithPrefix.length <= MAX_BULLET_CHARS) return compactWithPrefix;
+
+  const compactWithoutPrefix = `${k.label}: ${k.formattedValue}${deltaPart}${statusPart} · ${compactTarget}${trailingDelta}${
+    includeTrailingDeltaParen ? '' : '.'
+  }`;
+  if (compactWithoutPrefix.length <= MAX_BULLET_CHARS) return compactWithoutPrefix;
+
+  return `${k.label}: ${k.formattedValue}${statusPart} · ${compactTarget}${
+    includeTrailingDeltaParen ? '' : '.'
+  }`;
 }
 
 /**
@@ -541,14 +797,40 @@ export function buildPresentationSlides(
         .map((r) => resolvedPack.detect.roleAliases[r]?.[0] || r)
         .join(', ');
 
+      const sourceRes = resolveKpiSourceDisplay(
+        {
+          requiredRoles: k.requiredRoles,
+          needs: k.needs,
+          source: k.source,
+          formulaText: k.formulaText,
+        },
+        roleMap
+      );
+      const mappedColumns =
+        sourceRes.sourceColumns.length > 0
+          ? sourceRes.sourceColumns
+          : (k.requiredRoles || k.needs || [])
+              .map(
+                (r) =>
+                  roleMap[r] || resolvedPack.detect.roleAliases[r]?.[0] || r
+              )
+              .filter(Boolean);
+      const mappedColumn =
+        mappedColumns.length > 0 ? mappedColumns.join(', ') : 'Mapped Schema';
+
       const isAvail = hasData && k.status === 'available';
       const targetSummaryText =
-        isAvail && unifiedEval.hasTarget && unifiedEval.targetValue !== null && unifiedEval.attainmentPct !== null
+        isAvail &&
+        unifiedEval.hasTarget &&
+        unifiedEval.targetValue !== null &&
+        unifiedEval.attainmentPct !== null
           ? `${unifiedEval.targetSourceLabel || 'Target'} (${formatCompactMetric(
               unifiedEval.targetValue,
               k.unit
             )}) · ${unifiedEval.attainmentPct.toFixed(1)}%${
-              unifiedEval.benchmarkTooLowHint ? ` · ${unifiedEval.benchmarkTooLowHint}` : ''
+              unifiedEval.benchmarkTooLowHint
+                ? ` · ${unifiedEval.benchmarkTooLowHint}`
+                : ''
             }`
           : 'No target set';
 
@@ -576,6 +858,8 @@ export function buildPresentationSlides(
         attainmentPct: isAvail ? unifiedEval.attainmentPct : null,
         benchmarkTooLowHint: isAvail ? unifiedEval.benchmarkTooLowHint : null,
         targetSummaryText,
+        mappedColumns,
+        mappedColumn,
         measureType:
           k.measureType ||
           inferMeasureType({ columnName: k.label, unit: k.unit }),
@@ -603,6 +887,7 @@ export function buildPresentationSlides(
             comparisonMode: 'prev_period',
           });
           const deltaEval = unifiedEval.deltaEv;
+          const fallbackCols = k.sourceColumn ? [k.sourceColumn] : [];
           return {
             id: k.id,
             label: k.name,
@@ -623,6 +908,8 @@ export function buildPresentationSlides(
             attainmentPct: hasData ? unifiedEval.attainmentPct : null,
             benchmarkTooLowHint: hasData ? unifiedEval.benchmarkTooLowHint : null,
             targetSummaryText: 'No target set',
+            mappedColumns: fallbackCols,
+            mappedColumn: k.sourceColumn || 'Mapped Schema',
             measureType: inferMeasureType({
               columnName: k.name,
               aggregation:
@@ -657,6 +944,7 @@ export function buildPresentationSlides(
     chartTitle: string;
     chartSubtitle: string;
     intent: string;
+    isDateAxis: boolean;
     measureType: MeasureType;
     pptxChartType: 'bar' | 'line' | 'area' | 'doughnut';
     categoryCol: string;
@@ -721,11 +1009,24 @@ export function buildPresentationSlides(
 
       if (rawItems.length === 0) continue;
 
+      const isDateAxis = isDateCategoryAxis(
+        catField,
+        rawItems.map((item) => item.category),
+        roleMap.date,
+        effectiveProfiles
+      );
       const isTrend =
+        isDateAxis ||
         c.intent === 'trend' ||
         c.chartType === 'line' ||
         c.chartType === 'area';
-      const orderedItems = isTrend
+      const orderedItems = isDateAxis
+        ? [...rawItems]
+            .sort((a, b) =>
+              compareChronologicalCategories(a.category, b.category)
+            )
+            .slice(0, 8)
+        : isTrend
         ? rawItems.slice(0, 8)
         : [...rawItems].sort((a, b) => b.value - a.value).slice(0, 6);
 
@@ -865,6 +1166,7 @@ export function buildPresentationSlides(
           c.subtitle ||
           `${allYCols.map((y) => humanizeColumnLabel(y, 'sentence')).join(' vs ')} by ${humanCatField}`,
         intent: c.intent,
+        isDateAxis,
         measureType,
         pptxChartType,
         categoryCol: catField,
@@ -886,12 +1188,21 @@ export function buildPresentationSlides(
     }
   }
 
-  // Prefer an additive chart for Pareto analysis on Slide 9 if available
+  // Prefer a non-date categorical additive chart for Pareto analysis on Slide 9 if available
+  const categoricalAdditiveChart = keyChartSlidesData.find(
+    (c) => c.measureType === 'additive' && !c.isDateAxis
+  );
+  const categoricalChart = keyChartSlidesData.find((c) => !c.isDateAxis);
   const additiveChart =
+    categoricalAdditiveChart ||
     keyChartSlidesData.find((c) => c.measureType === 'additive') ||
     keyChartSlidesData[0];
   const primaryChart = keyChartSlidesData[0];
-  const diagChart = additiveChart || primaryChart;
+  const diagChart =
+    categoricalAdditiveChart ||
+    categoricalChart ||
+    additiveChart ||
+    primaryChart;
 
   const fallbackCatCol =
     diagChart?.categoryCol ||
@@ -982,18 +1293,49 @@ export function buildPresentationSlides(
       ? detectAnomalies(numericSeriesValues)
       : null;
 
-  // Predictive / Forecast computations (3-period time-series forecast)
+  // Predictive / Forecast computations (3-period time-series forecast aggregated chronologically by dateCol)
   const dateCol =
     roleMap.date ||
     columns.find((c) => c.dataType === 'date')?.name ||
     fallbackCatCol;
-  const timeSeriesLabels = hasData
-    ? rows.map((r, i) => String(r[dateCol] ?? `P${i + 1}`))
-    : [];
+
+  const periodGroups = new Map<string, { sum: number; count: number }>();
+  if (hasData) {
+    rows.forEach((r, i) => {
+      const rawPeriod =
+        String(r[dateCol] ?? `P${i + 1}`).trim() || `P${i + 1}`;
+      const p = parseRobustNumber(r[fallbackValCol]);
+      if (p.value !== null && Number.isFinite(p.value)) {
+        const entry = periodGroups.get(rawPeriod) || { sum: 0, count: 0 };
+        entry.sum += p.value;
+        entry.count += 1;
+        periodGroups.set(rawPeriod, entry);
+      }
+    });
+  }
+  const sortedPeriodKeys = Array.from(periodGroups.keys()).sort((a, b) =>
+    compareChronologicalCategories(a, b)
+  );
+  const timeSeriesLabels =
+    sortedPeriodKeys.length >= 3
+      ? sortedPeriodKeys
+      : hasData
+      ? rows.map((r, i) => String(r[dateCol] ?? `P${i + 1}`))
+      : [];
+  const timeSeriesValues =
+    sortedPeriodKeys.length >= 3
+      ? sortedPeriodKeys.map((k) => {
+          const entry = periodGroups.get(k)!;
+          return primaryMeasureType === 'additive'
+            ? Number(entry.sum.toFixed(2))
+            : Number((entry.sum / Math.max(1, entry.count)).toFixed(2));
+        })
+      : numericSeriesValues;
+
   const timeSeriesSummary =
-    numericSeriesValues.length >= 3
+    timeSeriesValues.length >= 3
       ? analyzeTimeSeries(
-          numericSeriesValues.slice(0, 12),
+          timeSeriesValues.slice(0, 12),
           timeSeriesLabels.slice(0, 12),
           3
         )
@@ -1001,7 +1343,7 @@ export function buildPresentationSlides(
 
   const forecastBars: PresentationSlideChartBar[] = [];
   if (timeSeriesSummary) {
-    const histSlice = numericSeriesValues.slice(-4);
+    const histSlice = timeSeriesValues.slice(-4);
     const histLabels = timeSeriesLabels.slice(-4);
     histSlice.forEach((val, idx) => {
       forecastBars.push({
@@ -1011,9 +1353,9 @@ export function buildPresentationSlides(
         sharePct: 100,
       });
     });
-    timeSeriesSummary.forecasts.forEach((f) => {
+    timeSeriesSummary.forecasts.forEach((f, fIdx) => {
       forecastBars.push({
-        category: `${f.label} (Proj)`,
+        category: `T+${fIdx + 1} (Proj)`,
         value: Number(f.forecast.toFixed(2)),
         formattedValue: formatCompactMetric(f.forecast),
         sharePct: 100,
@@ -1059,7 +1401,9 @@ export function buildPresentationSlides(
 
   const todayStr = new Date().toISOString().slice(0, 10);
   const periodSpan =
-    hasData && timeSeriesLabels.length >= 2
+    hasData && sortedPeriodKeys.length >= 2
+      ? `${sortedPeriodKeys[0]} to ${sortedPeriodKeys[sortedPeriodKeys.length - 1]}`
+      : hasData && timeSeriesLabels.length >= 2
       ? `${timeSeriesLabels[0]} to ${timeSeriesLabels[timeSeriesLabels.length - 1]}`
       : todayStr;
 
@@ -1226,28 +1570,13 @@ export function buildPresentationSlides(
         hasData
           ? [
               topKpi
-                ? `Headline KPI: ${topKpi.label} is ${topKpi.formattedValue}${formatDeltaPhrase(
-                    topKpi.deltaPercent,
-                    topKpi.goodDirection
-                  )}${topKpi.statusLabel ? ` [${topKpi.statusLabel}]` : ''} · ${
-                    topKpi.targetSummaryText || 'No target set'
-                  }.`
+                ? buildConciseKpiTakeawayBullet('Headline KPI', topKpi)
                 : `Audited ${rows.length.toLocaleString()} active records.`,
               secondKpi
-                ? `Secondary KPI: ${secondKpi.label} stands at ${secondKpi.formattedValue}${formatDeltaPhrase(
-                    secondKpi.deltaPercent,
-                    secondKpi.goodDirection
-                  )}${secondKpi.statusLabel ? ` [${secondKpi.statusLabel}]` : ''} · ${
-                    secondKpi.targetSummaryText || 'No target set'
-                  }.`
+                ? buildConciseKpiTakeawayBullet('Secondary KPI', secondKpi)
                 : `All mapped required columns passed validation.`,
               thirdKpi
-                ? `Operating Signal: ${thirdKpi.label} recorded at ${thirdKpi.formattedValue}${formatDeltaPhrase(
-                    thirdKpi.deltaPercent,
-                    thirdKpi.goodDirection
-                  )}${thirdKpi.statusLabel ? ` [${thirdKpi.statusLabel}]` : ''} · ${
-                    thirdKpi.targetSummaryText || 'No target set'
-                  }.`
+                ? buildConciseKpiTakeawayBullet('Operating Signal', thirdKpi)
                 : `Schema mapping verified across ${columns.length} fields.`,
               primaryChartBars[0]
                 ? primaryMeasureType === 'additive'
@@ -1323,12 +1652,7 @@ export function buildPresentationSlides(
       bullets: fitSlideBullets(
         scorecardKpis
           .slice(0, 5)
-          .map(
-            (k) =>
-              `${k.label}: ${k.formattedValue}${k.statusLabel ? ` [${k.statusLabel}]` : ''} · ${
-                k.targetSummaryText || 'No target set'
-              } (${k.deltaTextLabel || 'Audited'})`
-          ),
+          .map((k) => buildConciseKpiTakeawayBullet(null, k, true)),
         5,
         MAX_BULLET_CHARS
       ),
@@ -1388,8 +1712,13 @@ export function buildPresentationSlides(
       paretoSummary?.vitalFewValueSharePct ??
       (primaryChartBars[0]?.sharePct || 100);
     const outlierCount = anomalySummary?.anomalies.length ?? 0;
-    const highBar = primaryChartBars[0];
-    const lowBar = primaryChartBars[primaryChartBars.length - 1] || highBar;
+    const highBar =
+      [...primaryChartBars].sort((a, b) => b.value - a.value)[0] ||
+      primaryChartBars[0];
+    const lowBar =
+      [...primaryChartBars].sort((a, b) => a.value - b.value)[0] ||
+      primaryChartBars[primaryChartBars.length - 1] ||
+      highBar;
 
     const diagActionTitle = fitTextToLimit(
       primaryMeasureType === 'additive' && primaryChartBars.length >= 2
@@ -1787,7 +2116,9 @@ export function buildPresentationSlides(
         .slice(0, 5)
         .map(
           (k) =>
-            `${k.label}: ${k.source || k.formulaText || 'Standard domain formula'}`
+            `${k.label} (${k.mappedColumn || 'Mapped'}): ${
+              k.formulaText || k.source || 'Standard domain formula'
+            }`
         ),
       5,
       MAX_BULLET_CHARS
@@ -2013,13 +2344,14 @@ export async function generatePresentationPptxBlob(
     // BODY LAYOUT BY SLIDE KIND (y: 2.05 .. 6.75, zero overlap with footer at 7.05)
     // =======================================================================
     if (s.kind === 'cover') {
-      // Part A3: Cover slide = Title/cover metadata ONLY (no stat cards, no repeated bullets)
+      // Slide 1: Top Cover Metadata Table Card + Bottom 4-Tile Executive KPI Snapshot Strip
+      const hasCoverKpis = s.kpis.length > 0;
       slide.addShape(pptx.ShapeType.roundRect, {
         x: 0.5,
-        y: 2.1,
+        y: 2.05,
         w: 12.33,
-        h: 4.55,
-        rectRadius: 0.1,
+        h: hasCoverKpis ? 2.38 : 2.65,
+        rectRadius: 0.08,
         fill: { color: cardHex },
         line: { color: borderHex, width: 1.2 },
       });
@@ -2071,14 +2403,74 @@ export async function generatePresentationPptxBlob(
       ];
 
       slide.addTable(metaRows, {
-        x: 0.85,
-        y: 2.45,
-        w: 11.6,
-        fontSize: 18,
+        x: 0.72,
+        y: 2.16,
+        w: 11.88,
+        fontSize: 15.5,
         fontFace: 'Arial',
         border: { type: 'solid', color: borderHex, pt: 0.75 },
         fill: { color: elevatedHex },
       });
+
+      if (hasCoverKpis) {
+        s.kpis.slice(0, 4).forEach((k, idx) => {
+          const cardX = 0.5 + idx * 3.12;
+          const cardY = 4.56;
+          slide.addShape(pptx.ShapeType.roundRect, {
+            x: cardX,
+            y: cardY,
+            w: 2.95,
+            h: 2.16,
+            rectRadius: 0.08,
+            fill: { color: cardHex },
+            line: { color: borderHex, width: 1 },
+          });
+          slide.addText(k.label, {
+            x: cardX + 0.12,
+            y: cardY + 0.1,
+            w: 2.71,
+            h: 0.34,
+            fontSize: 10.5,
+            bold: true,
+            color: textSecondaryHex,
+            fontFace: 'Arial',
+            valign: 'top',
+          });
+          slide.addText(k.formattedValue, {
+            x: cardX + 0.12,
+            y: cardY + 0.46,
+            w: 2.71,
+            h: 0.44,
+            fontSize: 20,
+            bold: true,
+            color: textPrimaryHex,
+            fontFace: 'Arial',
+          });
+          slide.addText(k.targetSummaryText || 'No target set', {
+            x: cardX + 0.12,
+            y: cardY + 0.94,
+            w: 2.71,
+            h: 0.66,
+            fontSize: 9.2,
+            color: textSecondaryHex,
+            fontFace: 'Arial',
+            valign: 'top',
+          });
+          const coverDeltaStr = k.statusLabel
+            ? `${k.deltaTextLabel || 'Audited'} · ${k.statusLabel}`
+            : k.deltaTextLabel || 'Audited';
+          slide.addText(coverDeltaStr, {
+            x: cardX + 0.12,
+            y: cardY + 1.66,
+            w: 2.71,
+            h: 0.36,
+            fontSize: 10,
+            bold: true,
+            color: resolveDeltaHex(k.deltaState),
+            fontFace: 'Arial',
+          });
+        });
+      }
     } else if (s.kind === 'executive_summary') {
       // Part A3: Slide 2 = ONE headline + 3 stat cards + 3-4 unique takeaways
       const statCards = s.headlineMetrics.slice(0, 3);
@@ -2088,49 +2480,51 @@ export async function generatePresentationPptxBlob(
           x: cardX,
           y: 2.02,
           w: 3.93,
-          h: 1.96,
+          h: 1.98,
           rectRadius: 0.08,
           fill: { color: cardHex },
           line: { color: borderHex, width: 1 },
         });
-        const cardHeader = m.statusLabel ? `${m.label} · ${m.statusLabel}` : m.label;
-        slide.addText(fitTextToLimit(cardHeader, 44), {
-          x: cardX + 0.16,
-          y: 2.1,
-          w: 3.6,
-          h: 0.44,
-          fontSize: 12,
+        slide.addText(m.label, {
+          x: cardX + 0.14,
+          y: 2.08,
+          w: 3.65,
+          h: 0.34,
+          fontSize: 11,
           bold: true,
           color: textSecondaryHex,
           fontFace: 'Arial',
+          valign: 'top',
         });
         slide.addText(m.value, {
-          x: cardX + 0.16,
-          y: 2.54,
-          w: 3.6,
-          h: 0.52,
+          x: cardX + 0.14,
+          y: 2.44,
+          w: 3.65,
+          h: 0.46,
           fontSize: 22,
           bold: true,
           color: textPrimaryHex,
           fontFace: 'Arial',
         });
-        const targetLine = fitTextToLimit(m.targetSummaryText || 'No target set', 46);
-        slide.addText(targetLine, {
-          x: cardX + 0.16,
-          y: 3.06,
-          w: 3.6,
-          h: 0.42,
-          fontSize: 11,
+        slide.addText(m.targetSummaryText || 'No target set', {
+          x: cardX + 0.14,
+          y: 2.94,
+          w: 3.65,
+          h: 0.54,
+          fontSize: 9.8,
           color: textSecondaryHex,
           fontFace: 'Arial',
+          valign: 'top',
         });
-        const deltaLine = fitTextToLimit(m.delta || 'Audited', 44);
-        slide.addText(deltaLine, {
-          x: cardX + 0.16,
-          y: 3.48,
-          w: 3.6,
-          h: 0.44,
-          fontSize: 11.5,
+        const statDeltaStr = m.statusLabel
+          ? `${m.delta || 'Audited'} · ${m.statusLabel}`
+          : m.delta || 'Audited';
+        slide.addText(statDeltaStr, {
+          x: cardX + 0.14,
+          y: 3.54,
+          w: 3.65,
+          h: 0.36,
+          fontSize: 10.5,
           bold: true,
           color: resolveDeltaHex(m.deltaState),
           fontFace: 'Arial',
@@ -2166,7 +2560,7 @@ export async function generatePresentationPptxBlob(
         valign: 'top',
       });
     } else if (s.kind === 'kpis') {
-      // 6-8 Available KPI Tiles in a 4x2 grid (Part A4 delta colors, status words & target source labels)
+      // 6-8 Available KPI Tiles in a 4x2 grid (Part A4 delta colors, status words & full target source labels)
       const cards = s.kpis.filter((k) => k.status === 'available').slice(0, 8);
       cards.forEach((k, idx) => {
         const col = idx % 4;
@@ -2177,16 +2571,15 @@ export async function generatePresentationPptxBlob(
           x: cardX,
           y: cardY,
           w: 2.95,
-          h: 2.28,
+          h: 2.3,
           rectRadius: 0.08,
           fill: { color: cardHex },
           line: { color: borderHex, width: 1 },
         });
-        const headerStr = k.statusLabel ? `${k.label} · ${k.statusLabel}` : k.label;
-        slide.addText(fitTextToLimit(headerStr, 31), {
-          x: cardX + 0.14,
-          y: cardY + 0.12,
-          w: 2.67,
+        slide.addText(k.label, {
+          x: cardX + 0.12,
+          y: cardY + 0.1,
+          w: 2.71,
           h: 0.36,
           fontSize: 10.5,
           bold: true,
@@ -2195,33 +2588,34 @@ export async function generatePresentationPptxBlob(
           valign: 'top',
         });
         slide.addText(k.formattedValue, {
-          x: cardX + 0.14,
-          y: cardY + 0.56,
-          w: 2.67,
-          h: 0.52,
+          x: cardX + 0.12,
+          y: cardY + 0.48,
+          w: 2.71,
+          h: 0.46,
           fontSize: 20,
           bold: true,
           color: textPrimaryHex,
           fontFace: 'Arial',
         });
-        const rawTarget = (k.targetSummaryText || 'No target set').split(' · ')[0];
-        const targetStr = fitTextToLimit(rawTarget, 34);
-        slide.addText(targetStr, {
-          x: cardX + 0.14,
-          y: cardY + 1.18,
-          w: 2.67,
-          h: 0.38,
-          fontSize: 10,
+        slide.addText(k.targetSummaryText || 'No target set', {
+          x: cardX + 0.12,
+          y: cardY + 0.96,
+          w: 2.71,
+          h: 0.72,
+          fontSize: 9.2,
           color: textSecondaryHex,
           fontFace: 'Arial',
+          valign: 'top',
         });
-        const deltaStr = k.deltaTextLabel || 'Audited';
+        const deltaStr = k.statusLabel
+          ? `${k.deltaTextLabel || 'Audited'} · ${k.statusLabel}`
+          : k.deltaTextLabel || 'Audited';
         slide.addText(deltaStr, {
-          x: cardX + 0.14,
-          y: cardY + 1.68,
-          w: 2.67,
-          h: 0.44,
-          fontSize: 11,
+          x: cardX + 0.12,
+          y: cardY + 1.76,
+          w: 2.71,
+          h: 0.38,
+          fontSize: 10,
           bold: true,
           color: resolveDeltaHex(k.deltaState),
           fontFace: 'Arial',
@@ -2328,37 +2722,122 @@ export async function generatePresentationPptxBlob(
       s.kind === 'diagnostic' ||
       s.kind === 'insights'
     ) {
-      slide.addShape(pptx.ShapeType.roundRect, {
-        x: 0.5,
-        y: 2.05,
-        w: 12.33,
-        h: 4.7,
-        rectRadius: 0.08,
-        fill: { color: cardHex },
-        line: { color: borderHex, width: 1 },
-      });
+      // Slide 11: Structured Leadership Action Plan Table (Action, Metric, Owner, Expected Impact) + Bottom Strategic Guardrails Strip
+      const recRows: any[][] = [
+        [
+          { text: 'Target Metric', options: { bold: true, color: accentHex } },
+          {
+            text: 'Recommended Leadership Action',
+            options: { bold: true, color: accentHex },
+          },
+          { text: 'Owner', options: { bold: true, color: accentHex } },
+          {
+            text: 'Expected Impact',
+            options: { bold: true, color: accentHex },
+          },
+        ],
+      ];
 
       const fittedBullets = fitSlideBullets(
         s.bullets,
         MAX_BULLETS_PER_BOX,
         MAX_BULLET_CHARS
       );
-      const actionBullets = fittedBullets.map((b) => ({
-        text: b,
-        options: { bullet: true, breakLine: true },
-      }));
-      slide.addText(actionBullets, {
-        x: 0.8,
-        y: 2.3,
-        w: 11.75,
-        h: 4.2,
-        fontSize: 18,
-        color: textPrimaryHex,
+      fittedBullets.forEach((b, idx) => {
+        const ownerSplit = b.split(' — Owner: ');
+        const actionText = ownerSplit[0] || b;
+        const impactSplit = (ownerSplit[1] || '').split(' — Impact: ');
+        const ownerText = impactSplit[0] || `${s.packName.split(' ')[0]} Lead`;
+        const impactText = impactSplit[1] || '+5–12% efficiency lift';
+        const targetMetricLabel =
+          s.kpis[idx]?.label || s.chartMetricLabel || s.packName;
+
+        recRows.push([
+          {
+            text: `0${idx + 1} · ${targetMetricLabel}`,
+            options: { color: accentHex, bold: true },
+          },
+          {
+            text: actionText,
+            options: { color: textPrimaryHex, bold: true },
+          },
+          {
+            text: ownerText,
+            options: { color: textSecondaryHex, bold: true },
+          },
+          {
+            text: impactText,
+            options: { color: successHex, bold: true },
+          },
+        ]);
+      });
+
+      slide.addTable(recRows, {
+        x: 0.5,
+        y: 2.05,
+        w: 12.33,
+        fontSize: 15,
         fontFace: 'Arial',
-        valign: 'top',
+        border: { type: 'solid', color: borderHex, pt: 0.75 },
+        fill: { color: cardHex },
+      });
+
+      // Bottom 3-Column Strategic Lens Guardrails Strip (y: 5.05..6.72)
+      const guardrails = [
+        {
+          label: 'Diagnostic Focus',
+          text:
+            s.lensBullets.find((l) => l.lens === 'Diagnostic')?.text ||
+            'Isolate top segment variance drivers and outlier records.',
+        },
+        {
+          label: 'Predictive Trajectory',
+          text:
+            s.lensBullets.find((l) => l.lens === 'Predictive')?.text ||
+            'Track 3-period OLS run-rate slope against target bounds.',
+        },
+        {
+          label: 'Execution Cadence',
+          text:
+            s.lensBullets.find((l) => l.lens === 'Prescriptive')?.text ||
+            'Review weekly KPI ownership and threshold alerts with leadership.',
+        },
+      ];
+
+      guardrails.forEach((g, idx) => {
+        const gx = 0.5 + idx * 4.2;
+        slide.addShape(pptx.ShapeType.roundRect, {
+          x: gx,
+          y: 5.05,
+          w: 3.93,
+          h: 1.67,
+          rectRadius: 0.08,
+          fill: { color: elevatedHex },
+          line: { color: borderHex, width: 1 },
+        });
+        slide.addText(g.label, {
+          x: gx + 0.14,
+          y: 5.14,
+          w: 3.65,
+          h: 0.34,
+          fontSize: 11,
+          bold: true,
+          color: accentHex,
+          fontFace: 'Arial',
+        });
+        slide.addText(g.text, {
+          x: gx + 0.14,
+          y: 5.5,
+          w: 3.65,
+          h: 1.12,
+          fontSize: 11,
+          color: textPrimaryHex,
+          fontFace: 'Arial',
+          valign: 'top',
+        });
       });
     } else if (s.kind === 'data_quality') {
-      // Slide 12: Data Quality, Formula Assumptions & Any Unavailable KPIs with Missing Column
+      // Slide 12: Top Schema & Hygiene Audit Table + Bottom Formula Governance & Audit Notes Box
       const dqRows: any[][] = [
         [
           {
@@ -2408,7 +2887,7 @@ export async function generatePresentationPptxBlob(
         });
       }
 
-      const remainingSlots = Math.max(1, 5 - (dqRows.length - 1));
+      const remainingSlots = Math.max(1, 6 - (dqRows.length - 1));
       s.qualitySummary.schemaPreview
         .slice(0, remainingSlots)
         .forEach((col) => {
@@ -2426,13 +2905,41 @@ export async function generatePresentationPptxBlob(
         x: 0.5,
         y: 2.05,
         w: 12.33,
-        fontSize: 16,
+        fontSize: 15,
         fontFace: 'Arial',
         border: { type: 'solid', color: borderHex, pt: 0.75 },
         fill: { color: cardHex },
       });
+
+      // Bottom Governance & Formula Assumptions Box (y: 4.88..6.72)
+      slide.addShape(pptx.ShapeType.roundRect, {
+        x: 0.5,
+        y: 4.88,
+        w: 12.33,
+        h: 1.84,
+        rectRadius: 0.08,
+        fill: { color: elevatedHex },
+        line: { color: borderHex, width: 1 },
+      });
+
+      const dqBulletItems = fitSlideBullets(s.bullets, 4, MAX_BULLET_CHARS).map(
+        (b) => ({
+          text: b,
+          options: { bullet: true, breakLine: true },
+        })
+      );
+      slide.addText(dqBulletItems, {
+        x: 0.75,
+        y: 5.02,
+        w: 11.8,
+        h: 1.56,
+        fontSize: 14.5,
+        color: textPrimaryHex,
+        fontFace: 'Arial',
+        valign: 'top',
+      });
     } else {
-      // Slide 13: Appendix (KPI Definitions & Semantic Column Mappings)
+      // Slide 13: Appendix (KPI Definitions & Real Mapped Source Columns)
       const appRows: any[][] = [
         [
           {
@@ -2450,13 +2957,18 @@ export async function generatePresentationPptxBlob(
         ],
       ];
 
-      s.kpis.slice(0, 5).forEach((k) => {
+      s.kpis.slice(0, 8).forEach((k) => {
         const mappedCol =
-          s.roleMappings.find((r) => !r.mappedColumn.startsWith('Unmapped'))
-            ?.mappedColumn || 'Mapped Schema';
+          k.mappedColumn ||
+          (k.mappedColumns && k.mappedColumns.length > 0
+            ? k.mappedColumns.join(', ')
+            : s.roleMappings.find(
+                (r) =>
+                  r.role !== 'date' && !r.mappedColumn.startsWith('Unmapped')
+              )?.mappedColumn || 'Mapped Schema');
         appRows.push([
           {
-            text: fitTextToLimit(k.label, 36),
+            text: k.label,
             options: { color: textPrimaryHex, bold: true },
           },
           {
@@ -2464,10 +2976,7 @@ export async function generatePresentationPptxBlob(
             options: { color: accentHex, bold: true },
           },
           {
-            text: fitTextToLimit(
-              k.source || k.formulaText || 'Audited formula',
-              85
-            ),
+            text: k.source || k.formulaText || 'Audited formula',
             options: { color: textSecondaryHex },
           },
         ]);
@@ -2477,7 +2986,7 @@ export async function generatePresentationPptxBlob(
         x: 0.5,
         y: 2.05,
         w: 12.33,
-        fontSize: 16,
+        fontSize: 14.5,
         fontFace: 'Arial',
         border: { type: 'solid', color: borderHex, pt: 0.75 },
         fill: { color: cardHex },
@@ -2615,79 +3124,27 @@ export function generatePresentationPdfDoc(params: PresentationBuildOptions): {
         ['Data Governance Status', s.coverMeta?.qualityChipLabel || '100% Certified (Grade A+)'],
       ];
       metaRows.forEach(([k, v], rIdx) => {
-        const ry = 106 + rIdx * 48;
+        const ry = 96 + rIdx * 38;
         doc.setFillColor(...cardRgb);
         doc.setDrawColor(...borderRgb);
-        doc.roundedRect(32, ry, PAGE_W - 64, 40, 6, 6, 'FD');
+        doc.roundedRect(32, ry, PAGE_W - 64, 32, 5, 5, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10);
+        doc.setTextColor(...accentRgb);
+        doc.text(sanitizePdfWinAnsi(k), 48, ry + 20);
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(10.5);
-        doc.setTextColor(...accentRgb);
-        doc.text(sanitizePdfWinAnsi(k), 48, ry + 24);
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(11);
         doc.setTextColor(...textPrimaryRgb);
-        doc.text(sanitizePdfWinAnsi(v).slice(0, 88), 260, ry + 24);
+        doc.text(sanitizePdfWinAnsi(v).slice(0, 88), 260, ry + 20);
       });
-    } else if (s.kind === 'executive_summary') {
-      const statCards = s.headlineMetrics.slice(0, 3);
-      statCards.forEach((m, cIdx) => {
-        const cx = 32 + cIdx * 264;
-        const cy = 94;
+
+      // Bottom 4-Tile Cover KPI Snapshot Strip (y: 300..525)
+      s.kpis.slice(0, 4).forEach((k, kIdx) => {
+        const cx = 32 + kIdx * 197;
+        const cy = 304;
         doc.setFillColor(...cardRgb);
         doc.setDrawColor(...borderRgb);
-        doc.roundedRect(cx, cy, 250, 128, 8, 8, 'FD');
-
-        const headerStr = m.statusLabel ? `${m.label} | ${m.statusLabel}` : m.label;
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(10);
-        doc.setTextColor(...textSecondaryRgb);
-        doc.text(sanitizePdfWinAnsi(headerStr).slice(0, 38), cx + 14, cy + 24);
-
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(22);
-        doc.setTextColor(...textPrimaryRgb);
-        doc.text(sanitizePdfWinAnsi(m.value), cx + 14, cy + 58);
-
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(9.5);
-        doc.setTextColor(...textSecondaryRgb);
-        doc.text(
-          sanitizePdfWinAnsi(m.targetSummaryText || 'No target set').slice(0, 42),
-          cx + 14,
-          cy + 84
-        );
-
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(10);
-        doc.setTextColor(...resolveDeltaRgb(m.deltaState));
-        doc.text(sanitizePdfWinAnsi(m.delta || 'Audited').slice(0, 40), cx + 14, cy + 108);
-      });
-
-      // Executive Summary Bullets Box
-      doc.setFillColor(...elevatedRgb);
-      doc.setDrawColor(...borderRgb);
-      doc.roundedRect(32, 238, PAGE_W - 64, 290, 8, 8, 'FD');
-
-      s.bullets.slice(0, 4).forEach((b, bIdx) => {
-        const by = 272 + bIdx * 62;
-        doc.setFillColor(...accentRgb);
-        doc.circle(52, by - 4, 3, 'F');
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(11);
-        doc.setTextColor(...textPrimaryRgb);
-        const wrapped = doc.splitTextToSize(sanitizePdfWinAnsi(b), PAGE_W - 118);
-        doc.text(wrapped.slice(0, 2), 64, by);
-      });
-    } else if (s.kind === 'kpis') {
-      const cards = s.kpis.filter((k) => k.status === 'available').slice(0, 8);
-      cards.forEach((k, kIdx) => {
-        const col = kIdx % 4;
-        const row = Math.floor(kIdx / 4);
-        const cx = 32 + col * 197;
-        const cy = 96 + row * 218;
-        doc.setFillColor(...cardRgb);
-        doc.setDrawColor(...borderRgb);
-        doc.roundedRect(cx, cy, 187, 200, 8, 8, 'FD');
+        doc.roundedRect(cx, cy, 187, 210, 8, 8, 'FD');
 
         const headerStr = k.statusLabel ? `${k.label} | ${k.statusLabel}` : k.label;
         doc.setFont('helvetica', 'bold');
@@ -2708,15 +3165,103 @@ export function generatePresentationPdfDoc(params: PresentationBuildOptions): {
           sanitizePdfWinAnsi(k.targetSummaryText || 'No target set'),
           162
         );
-        doc.text(wrappedTarget.slice(0, 2), cx + 12, cy + 114);
+        doc.text(wrappedTarget.slice(0, 3), cx + 12, cy + 114);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10);
+        doc.setTextColor(...resolveDeltaRgb(k.deltaState));
+        doc.text(sanitizePdfWinAnsi(k.deltaTextLabel || 'Audited'), cx + 12, cy + 178);
+      });
+    } else if (s.kind === 'executive_summary') {
+      const statCards = s.headlineMetrics.slice(0, 3);
+      statCards.forEach((m, cIdx) => {
+        const cx = 32 + cIdx * 264;
+        const cy = 94;
+        doc.setFillColor(...cardRgb);
+        doc.setDrawColor(...borderRgb);
+        doc.roundedRect(cx, cy, 250, 134, 8, 8, 'FD');
+
+        const headerStr = m.statusLabel ? `${m.label} | ${m.statusLabel}` : m.label;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.5);
+        doc.setTextColor(...textSecondaryRgb);
+        const wrappedHeader = doc.splitTextToSize(sanitizePdfWinAnsi(headerStr), 222);
+        doc.text(wrappedHeader.slice(0, 2), cx + 14, cy + 20);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(21);
+        doc.setTextColor(...textPrimaryRgb);
+        doc.text(sanitizePdfWinAnsi(m.value), cx + 14, cy + 58);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9);
+        doc.setTextColor(...textSecondaryRgb);
+        const wrappedTarget = doc.splitTextToSize(
+          sanitizePdfWinAnsi(m.targetSummaryText || 'No target set'),
+          222
+        );
+        doc.text(wrappedTarget.slice(0, 2), cx + 14, cy + 82);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10);
+        doc.setTextColor(...resolveDeltaRgb(m.deltaState));
+        doc.text(sanitizePdfWinAnsi(m.delta || 'Audited'), cx + 14, cy + 118);
+      });
+
+      // Executive Summary Bullets Box
+      doc.setFillColor(...elevatedRgb);
+      doc.setDrawColor(...borderRgb);
+      doc.roundedRect(32, 242, PAGE_W - 64, 286, 8, 8, 'FD');
+
+      s.bullets.slice(0, 4).forEach((b, bIdx) => {
+        const by = 274 + bIdx * 62;
+        doc.setFillColor(...accentRgb);
+        doc.circle(52, by - 4, 3, 'F');
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(11);
+        doc.setTextColor(...textPrimaryRgb);
+        const wrapped = doc.splitTextToSize(sanitizePdfWinAnsi(b), PAGE_W - 118);
+        doc.text(wrapped.slice(0, 2), 64, by);
+      });
+    } else if (s.kind === 'kpis') {
+      const cards = s.kpis.filter((k) => k.status === 'available').slice(0, 8);
+      cards.forEach((k, kIdx) => {
+        const col = kIdx % 4;
+        const row = Math.floor(kIdx / 4);
+        const cx = 32 + col * 197;
+        const cy = 96 + row * 218;
+        doc.setFillColor(...cardRgb);
+        doc.setDrawColor(...borderRgb);
+        doc.roundedRect(cx, cy, 187, 204, 8, 8, 'FD');
+
+        const headerStr = k.statusLabel ? `${k.label} | ${k.statusLabel}` : k.label;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.5);
+        doc.setTextColor(...textSecondaryRgb);
+        const wrappedHeader = doc.splitTextToSize(sanitizePdfWinAnsi(headerStr), 162);
+        doc.text(wrappedHeader.slice(0, 2), cx + 12, cy + 22);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(20);
+        doc.setTextColor(...textPrimaryRgb);
+        doc.text(sanitizePdfWinAnsi(k.formattedValue), cx + 12, cy + 76);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9);
+        doc.setTextColor(...textSecondaryRgb);
+        const wrappedTarget = doc.splitTextToSize(
+          sanitizePdfWinAnsi(k.targetSummaryText || 'No target set'),
+          162
+        );
+        doc.text(wrappedTarget.slice(0, 3), cx + 12, cy + 110);
 
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(10);
         doc.setTextColor(...resolveDeltaRgb(k.deltaState));
         doc.text(
-          sanitizePdfWinAnsi(k.deltaTextLabel || 'Audited').slice(0, 32),
+          sanitizePdfWinAnsi(k.deltaTextLabel || 'Audited'),
           cx + 12,
-          cy + 164
+          cy + 174
         );
       });
     } else if (
@@ -2804,21 +3349,132 @@ export function generatePresentationPdfDoc(params: PresentationBuildOptions): {
         const wrapped = doc.splitTextToSize(sanitizePdfWinAnsi(b), 258);
         doc.text(wrapped.slice(0, 4), 542, by);
       });
-    } else {
-      // Recommendations, Data Quality, Appendix
-      doc.setFillColor(...cardRgb);
-      doc.setDrawColor(...borderRgb);
-      doc.roundedRect(32, 96, PAGE_W - 64, 434, 8, 8, 'FD');
-
+    } else if (s.kind === 'recommendations') {
+      // Slide 11 PDF: Structured Action Table + Bottom Strategic Guardrails
       s.bullets.slice(0, 5).forEach((b, bIdx) => {
-        const by = 136 + bIdx * 76;
-        doc.setFillColor(...accentRgb);
-        doc.circle(52, by - 4, 3, 'F');
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(11);
+        const ry = 96 + bIdx * 54;
+        const ownerSplit = b.split(' — Owner: ');
+        const actionText = ownerSplit[0] || b;
+        const impactSplit = (ownerSplit[1] || '').split(' — Impact: ');
+        const ownerText = impactSplit[0] || `${s.packName.split(' ')[0]} Lead`;
+        const impactText = impactSplit[1] || '+5-12% efficiency lift';
+
+        doc.setFillColor(...cardRgb);
+        doc.setDrawColor(...borderRgb);
+        doc.roundedRect(32, ry, PAGE_W - 64, 46, 6, 6, 'FD');
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.5);
+        doc.setTextColor(...accentRgb);
+        doc.text(
+          sanitizePdfWinAnsi(`0${bIdx + 1} | ${s.kpis[bIdx]?.label || s.chartMetricLabel}`),
+          46,
+          ry + 18
+        );
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10);
         doc.setTextColor(...textPrimaryRgb);
-        const wrapped = doc.splitTextToSize(sanitizePdfWinAnsi(b), PAGE_W - 120);
+        doc.text(sanitizePdfWinAnsi(actionText).slice(0, 74), 46, ry + 35);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9);
+        doc.setTextColor(...textSecondaryRgb);
+        doc.text(sanitizePdfWinAnsi(`Owner: ${ownerText}`), 535, ry + 26);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.5);
+        doc.setTextColor(...successRgb);
+        doc.text(sanitizePdfWinAnsi(impactText), 675, ry + 26);
+      });
+
+      const guardrails = s.lensBullets.slice(1, 4);
+      guardrails.forEach((g, gIdx) => {
+        const gx = 32 + gIdx * 264;
+        doc.setFillColor(...elevatedRgb);
+        doc.setDrawColor(...borderRgb);
+        doc.roundedRect(gx, 376, 250, 152, 8, 8, 'FD');
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10);
+        doc.setTextColor(...accentRgb);
+        doc.text(sanitizePdfWinAnsi(`${g.lens} Guardrail`), gx + 14, 400);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9.5);
+        doc.setTextColor(...textPrimaryRgb);
+        const wrapped = doc.splitTextToSize(sanitizePdfWinAnsi(g.text), 222);
+        doc.text(wrapped.slice(0, 4), gx + 14, 424);
+      });
+    } else if (s.kind === 'data_quality') {
+      // Slide 12 PDF: Schema & Hygiene Table + Bottom Governance Notes
+      const rows = [
+        [
+          'Overall Dataset Quality',
+          `${s.qualitySummary.overallScore}% (Grade ${s.qualitySummary.grade})`,
+          s.qualitySummary.statusLabel,
+        ],
+        ...s.qualitySummary.schemaPreview.slice(0, 4).map((col) => [
+          col.name,
+          col.dataType.toUpperCase(),
+          `${100 - col.nullPct}% Complete (${col.distinctCount} distinct)`,
+        ]),
+      ];
+      rows.forEach(([c1, c2, c3], rIdx) => {
+        const ry = 96 + rIdx * 42;
+        doc.setFillColor(...cardRgb);
+        doc.setDrawColor(...borderRgb);
+        doc.roundedRect(32, ry, PAGE_W - 64, 34, 5, 5, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10);
+        doc.setTextColor(...textPrimaryRgb);
+        doc.text(sanitizePdfWinAnsi(c1), 46, ry + 21);
+        doc.setTextColor(...accentRgb);
+        doc.text(sanitizePdfWinAnsi(c2), 290, ry + 21);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(...textSecondaryRgb);
+        doc.text(sanitizePdfWinAnsi(c3), 470, ry + 21);
+      });
+
+      doc.setFillColor(...elevatedRgb);
+      doc.setDrawColor(...borderRgb);
+      doc.roundedRect(32, 318, PAGE_W - 64, 210, 8, 8, 'FD');
+      s.bullets.slice(0, 4).forEach((b, bIdx) => {
+        const by = 348 + bIdx * 44;
+        doc.setFillColor(...accentRgb);
+        doc.circle(52, by - 4, 2.5, 'F');
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(10);
+        doc.setTextColor(...textPrimaryRgb);
+        const wrapped = doc.splitTextToSize(sanitizePdfWinAnsi(b), PAGE_W - 118);
         doc.text(wrapped.slice(0, 2), 64, by);
+      });
+    } else {
+      // Slide 13 PDF: Appendix Table with Real Mapped Columns
+      s.kpis.slice(0, 8).forEach((k, kIdx) => {
+        const ry = 96 + kIdx * 52;
+        const mappedCol = k.mappedColumn || 'Mapped Schema';
+        doc.setFillColor(...cardRgb);
+        doc.setDrawColor(...borderRgb);
+        doc.roundedRect(32, ry, PAGE_W - 64, 44, 5, 5, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10);
+        doc.setTextColor(...textPrimaryRgb);
+        doc.text(sanitizePdfWinAnsi(k.label), 46, ry + 26);
+        doc.setTextColor(...accentRgb);
+        doc.text(
+          sanitizePdfWinAnsi(`${k.formattedValue} (${mappedCol})`),
+          285,
+          ry + 26
+        );
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9.5);
+        doc.setTextColor(...textSecondaryRgb);
+        doc.text(
+          sanitizePdfWinAnsi(k.source || k.formulaText || 'Audited formula').slice(0, 62),
+          495,
+          ry + 26
+        );
       });
     }
 

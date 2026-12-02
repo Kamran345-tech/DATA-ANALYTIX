@@ -347,6 +347,16 @@ describe('Phase 4 & Part A1-A9: 13-Slide 16:9 PPTX Presentation Generator, Overf
           expect(slide1Xml).toContain('F8FAFC');
         }
 
+        // Verify zero ellipsis ("..." or "…") in any generated slide XML across all 14 packs (dark & light)
+        for (const sFile of slideXmls) {
+          const xml = await zip.file(sFile)!.async('string');
+          const textMatches = Array.from(xml.matchAll(/<a:t>([\s\S]*?)<\/a:t>/g)).map((m) => m[1]);
+          for (const txt of textMatches) {
+            expect(txt).not.toContain('...');
+            expect(txt).not.toContain('…');
+          }
+        }
+
         deckReport.push({
           Pack: `${pack.id} (${pack.name})`,
           Variant: themeMode,
@@ -361,5 +371,124 @@ describe('Phase 4 & Part A1-A9: 13-Slide 16:9 PPTX Presentation Generator, Overf
     console.table(deckReport);
     expect(deckReport.length).toBe(28);
   });
+
+  it('Polish 1: Methodology Appendix slide shows real mapped source column(s) (revenue, cogs, opex...) instead of (date)', async () => {
+    const finPack = getPackById('financial');
+    const rows = finPack.sampleDataset();
+    const columns = buildColumnsForRows(rows);
+
+    const { blob, slides } = await generatePresentationPptxBlob({
+      datasetName: 'Financial & FP&A Sample Dataset',
+      companyName: 'DATA ANALYTIX',
+      department: 'Executive Intelligence',
+      scope: 'pack',
+      packId: 'financial',
+      audience: 'manager',
+      rows,
+      columns,
+    });
+
+    const appendixSlide = slides.find((s) => s.kind === 'appendix')!;
+    expect(appendixSlide).toBeDefined();
+
+    const mappedByKpiId = Object.fromEntries(
+      appendixSlide.kpis.map((k) => [k.id, k.mappedColumn])
+    );
+
+    expect(mappedByKpiId['fin_revenue']).toBe('revenue');
+    expect(mappedByKpiId['fin_gross_margin_pct']).toBe('revenue, cogs');
+    expect(mappedByKpiId['fin_operating_margin_pct']).toBe('revenue, cogs, opex');
+    expect(mappedByKpiId['fin_net_margin_pct']).toBe('revenue, net_income');
+    expect(mappedByKpiId['fin_ebitda']).toBe('ebitda');
+    expect(mappedByKpiId['fin_current_ratio']).toBe('current_assets, current_liabilities');
+
+    // Verify OpenXML slide13.xml table cells contain the real mapped source columns and never "(date)"
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+    const slide13Xml = await zip.file('ppt/slides/slide13.xml')!.async('string');
+    expect(slide13Xml).toContain('(revenue)');
+    expect(slide13Xml).toContain('(revenue, cogs)');
+    expect(slide13Xml).toContain('(revenue, cogs, opex)');
+    expect(slide13Xml).toContain('(revenue, net_income)');
+    expect(slide13Xml).toContain('(ebitda)');
+    expect(slide13Xml).not.toContain('(date)');
+  });
+
+  it('Polish 2: estimateSlideOverflow counts ellipsized text ("..." or "…") in bullets, KPI tiles, headlineMetrics, or title as a failure', () => {
+    const finPack = getPackById('financial');
+    const rows = finPack.sampleDataset();
+    const columns = buildColumnsForRows(rows);
+
+    const slides = buildPresentationSlides({
+      datasetName: 'Financial & FP&A Sample Dataset',
+      scope: 'pack',
+      packId: 'financial',
+      rows,
+      columns,
+    });
+
+    // Clean slides pass with 0 overflows
+    for (const s of slides) {
+      expect(estimateSlideOverflow(s).overflowCount).toBe(0);
+    }
+
+    // Injecting "..." into a Headline KPI bullet on Slide 2 must trigger overflowCount > 0
+    const slide2WithEllipsisBullet = {
+      ...slides[1],
+      bullets: [
+        'Operating Signal — Operating Margin %: 42.7% (flat 0.0% vs same period last year · Industry...',
+        ...slides[1].bullets.slice(1),
+      ],
+    };
+    const bulletReport = estimateSlideOverflow(slide2WithEllipsisBullet);
+    expect(bulletReport.overflowCount).toBeGreaterThan(0);
+    expect(bulletReport.details.some((d) => d.includes('ellipsized'))).toBe(true);
+
+    // Injecting "..." into a KPI tile targetSummaryText on Slide 3 must trigger overflowCount > 0
+    const slide3WithEllipsisTile = {
+      ...slides[2],
+      kpis: slides[2].kpis.map((k, idx) =>
+        idx === 0
+          ? {
+              ...k,
+              targetSummaryText: 'Industry benchmark (60.0%) - 115.3%...',
+            }
+          : k
+      ),
+    };
+    const tileReport = estimateSlideOverflow(slide3WithEllipsisTile);
+    expect(tileReport.overflowCount).toBeGreaterThan(0);
+    expect(tileReport.details.some((d) => d.includes('ellipsized'))).toBe(true);
+  });
+
+  it('Polish 3: Date-axis charts in the deck keep chronological order (oldest to newest) while ranked charts keep value order', () => {
+    const finPack = getPackById('financial');
+    const rows = finPack.sampleDataset();
+    const columns = buildColumnsForRows(rows);
+
+    const slides = buildPresentationSlides({
+      datasetName: 'Financial & FP&A Sample Dataset',
+      scope: 'pack',
+      packId: 'financial',
+      rows,
+      columns,
+    });
+
+    // Slides 4-8 in Finance include line and bar charts over 'date' (e.g. Actual vs Budget Revenue, Cost Structure (COGS vs OPEX))
+    const chartSlides = slides.filter(
+      (s) => s.kind === 'charts' || s.kind === 'predictive'
+    );
+    expect(chartSlides.length).toBeGreaterThanOrEqual(5);
+
+    for (const cs of chartSlides) {
+      const cats = cs.nativeChart?.series[0]?.labels || cs.chartBars.map((b) => b.category);
+      const dateCats = cats.filter((c: string) => /^\d{4}-\d{2}-\d{2}/.test(c));
+      if (dateCats.length >= 2) {
+        const sortedAsc = [...dateCats].sort((a, b) => a.localeCompare(b));
+        expect(dateCats).toEqual(sortedAsc);
+        expect(dateCats[0]).toBe('2025-01-01');
+      }
+    }
+  });
 });
+
 
