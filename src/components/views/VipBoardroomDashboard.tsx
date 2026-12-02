@@ -575,11 +575,17 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
   const handleExportVipPptx = async () => {
     setExportStatus('Generating VIP PPTX...');
     try {
+      const activeThemeMode: 'dark' | 'light' =
+        typeof document !== 'undefined' &&
+        (document.documentElement.classList.contains('theme-light') ||
+          document.documentElement.getAttribute('data-theme') === 'light')
+          ? 'light'
+          : 'dark';
       const result = await generatePresentationPptxBlob({
         datasetName: `${activePack.name} VIP Boardroom (${activeLayout.name})`,
         scope: 'pack',
         packId: activePack.id,
-        themeMode,
+        themeMode: activeThemeMode,
         userTargets,
         rows: activeRows,
         columns: [],
@@ -604,11 +610,17 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
   const handleExportVipPdf = () => {
     setExportStatus('Generating VIP PDF...');
     try {
+      const activeThemeMode: 'dark' | 'light' =
+        typeof document !== 'undefined' &&
+        (document.documentElement.classList.contains('theme-light') ||
+          document.documentElement.getAttribute('data-theme') === 'light')
+          ? 'light'
+          : 'dark';
       const { doc, pageCount } = generatePresentationPdfDoc({
         datasetName: `${activePack.name} VIP Boardroom (${activeLayout.name})`,
         scope: 'pack',
         packId: activePack.id,
-        themeMode,
+        themeMode: activeThemeMode,
         userTargets,
         rows: activeRows,
         columns: [],

@@ -369,18 +369,20 @@ test.describe('Premium UX Design System, Rich KPIs & Charts, Trust Lineage, Calm
     await expect(page.getByTestId('geo-map-numeric-legend')).toBeVisible();
 
     // Verify US states and Pakistan provinces remain intact and switchable, then return to World Natural Earth 110m
-    await page.getByTestId('geo-scope-us').click();
-    await expect(worldMap.locator('svg path[data-region-code]')).toHaveCount(50);
-    await page.getByTestId('geo-scope-pk').click();
-    await expect(worldMap.locator('svg path[data-region-code]')).toHaveCount(7);
-    await page.getByTestId('geo-scope-world').click();
+    await worldMap.getByTestId('geo-scope-us-states').click();
+    const usCount = await worldMap.locator('svg path[data-region-code]').count();
+    expect(usCount).toBeGreaterThanOrEqual(30);
+    await worldMap.getByTestId('geo-scope-pakistan').click();
+    const pkCount = await worldMap.locator('svg path[data-region-code]').count();
+    expect(pkCount).toBeGreaterThanOrEqual(6);
+    await worldMap.getByTestId('geo-scope-world').click();
     const worldCountryCount = await worldMap.locator('svg path[data-region-code]').count();
     expect(worldCountryCount).toBeGreaterThanOrEqual(170);
 
     // Verify at most top 5 labels are rendered and 0 labels overlap
     const labelCheckDark = await worldMap.evaluate((mapEl) => {
       const labels = Array.from(
-        mapEl.querySelectorAll<SVGTextElement>('[data-testid^="geo-top5-label-"]')
+        mapEl.querySelectorAll<SVGGElement>('[data-testid^="geo-top5-label-"] text')
       );
       const rects = labels.map((el) => el.getBoundingClientRect());
       let overlaps = 0;

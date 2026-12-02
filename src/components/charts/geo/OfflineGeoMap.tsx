@@ -28,7 +28,7 @@ import {
   matchDatasetToGeoRegions,
   MatchedGeoRowSummary,
 } from './geoMatcher';
-import { humanizeColumnName } from '../../../analytics/engine';
+import { humanizeColumnLabel as humanizeColumnName } from '../../../analytics/engine';
 
 export type GeoMapMode = 'choropleth' | 'bubble' | 'shape';
 
@@ -661,6 +661,7 @@ export const OfflineGeoMap: React.FC<OfflineGeoMapProps> = ({
                           <title>{`${feature.name} (${feature.isoCode}): ${formatMapMetric(val)}`}</title>
                           <path
                             d={pathD}
+                            data-region-code={feature.isoCode}
                             fill={fillColor}
                             fillOpacity={matched ? (mode === 'shape' ? 0.94 : 0.9) : 0.85}
                             stroke={

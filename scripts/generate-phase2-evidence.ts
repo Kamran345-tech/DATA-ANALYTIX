@@ -567,8 +567,9 @@ async function renderContactSheetFromPptxZip(
         }
       }
 
+      const overflowStyle = fillHex === 'transparent' && borderCss === 'none' ? 'visible' : 'hidden';
       elementsHtml.push(
-        `<div style="position:absolute;left:${xPct.toFixed(2)}%;top:${yPct.toFixed(2)}%;width:${wPct.toFixed(2)}%;height:${hPct.toFixed(2)}%;background:${fillHex};border:${borderCss};border-radius:${isRound ? '4px' : '0'};padding:1px 2px;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-start;">${parasHtml.join('')}</div>`
+        `<div style="position:absolute;left:${xPct.toFixed(2)}%;top:${yPct.toFixed(2)}%;width:${wPct.toFixed(2)}%;height:${hPct.toFixed(2)}%;background:${fillHex};border:${borderCss};border-radius:${isRound ? '4px' : '0'};padding:1px 2px;overflow:${overflowStyle};display:flex;flex-direction:column;justify-content:flex-start;">${parasHtml.join('')}</div>`
       );
     }
 
@@ -688,16 +689,41 @@ async function renderContactSheetFromPptxZip(
 </html>`;
 }
 
+function ensureGhostscriptFontAliases(): string {
+  const fontDir = path.resolve('artifacts/gs-fonts');
+  ensureDir(fontDir);
+  const regularTtf = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf';
+  const boldTtf = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf';
+  const aliases: Array<[string, string]> = [
+    ['NimbusSans-Regular', regularTtf],
+    ['NimbusSans-Bold', boldTtf],
+    ['NimbusSans-Italic', regularTtf],
+    ['NimbusSans-BoldItalic', boldTtf],
+    ['Helvetica', regularTtf],
+    ['Helvetica-Bold', boldTtf],
+  ];
+  for (const [alias, target] of aliases) {
+    const aliasPath = path.join(fontDir, alias);
+    if (!fs.existsSync(aliasPath) && fs.existsSync(target)) {
+      fs.copyFileSync(target, aliasPath);
+    }
+  }
+  return fontDir;
+}
+
 function rasterizeRealPdfToContactSheet(
   pdfPath: string,
   outputPngPath: string,
   variant: 'dark' | 'light'
 ) {
+  const fontDir = ensureGhostscriptFontAliases();
   const tmpDir = path.join(path.dirname(pdfPath), `tmp-pdf-pages-${Date.now()}`);
   ensureDir(tmpDir);
   try {
     const pagePattern = path.join(tmpDir, 'page-%02d.png');
     execFileSync('/usr/bin/gs', [
+      `-I${fontDir}`,
+      `-sFONTPATH=${fontDir}:/usr/share/fonts/truetype/dejavu`,
       '-dNOPAUSE',
       '-dBATCH',
       '-dSAFER',

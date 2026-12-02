@@ -288,14 +288,15 @@ export const FirstRunCoachTour: React.FC = () => {
       }
     }
 
-    // Fallback: Dock bottom-right of viewport, strictly right of the sidebar and away from all nav items & KPI cards
-    const safeLeft = Math.max(minSafeLeftBesideSidebar, vw - CARD_W - 20);
-    const safeTop = Math.max(64, vh - CARD_H - 20);
+    // Fallback: Dock beside the sidebar at the bottom-left of the main content area (or bottom-right if clear)
+    // so it never covers the sidebar, KPI cards, or any bottom-right privacy banner
+    const safeLeft = minSafeLeftBesideSidebar;
+    const safeTop = Math.max(minSafeTopBelowKpis, vh - CARD_H - 20);
     setDesktopPos({
       left: safeLeft,
       top: safeTop,
       dockedInSidebarFooter: false,
-      pointerSide: 'none',
+      pointerSide: 'left',
     });
   }, [currentStep.targetSelector, isOpen]);
 

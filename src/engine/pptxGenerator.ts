@@ -2086,51 +2086,51 @@ export async function generatePresentationPptxBlob(
         const cardX = 0.5 + idx * 4.2;
         slide.addShape(pptx.ShapeType.roundRect, {
           x: cardX,
-          y: 2.05,
+          y: 2.02,
           w: 3.93,
-          h: 1.85,
+          h: 1.96,
           rectRadius: 0.08,
           fill: { color: cardHex },
           line: { color: borderHex, width: 1 },
         });
         const cardHeader = m.statusLabel ? `${m.label} · ${m.statusLabel}` : m.label;
         slide.addText(fitTextToLimit(cardHeader, 44), {
-          x: cardX + 0.18,
-          y: 2.13,
-          w: 3.57,
-          h: 0.36,
-          fontSize: 13.5,
+          x: cardX + 0.16,
+          y: 2.1,
+          w: 3.6,
+          h: 0.44,
+          fontSize: 12,
           bold: true,
           color: textSecondaryHex,
           fontFace: 'Arial',
         });
         slide.addText(m.value, {
-          x: cardX + 0.18,
-          y: 2.52,
-          w: 3.57,
-          h: 0.48,
-          fontSize: 24,
+          x: cardX + 0.16,
+          y: 2.54,
+          w: 3.6,
+          h: 0.52,
+          fontSize: 22,
           bold: true,
           color: textPrimaryHex,
           fontFace: 'Arial',
         });
         const targetLine = fitTextToLimit(m.targetSummaryText || 'No target set', 46);
         slide.addText(targetLine, {
-          x: cardX + 0.18,
-          y: 3.04,
-          w: 3.57,
-          h: 0.34,
-          fontSize: 12,
+          x: cardX + 0.16,
+          y: 3.06,
+          w: 3.6,
+          h: 0.42,
+          fontSize: 11,
           color: textSecondaryHex,
           fontFace: 'Arial',
         });
         const deltaLine = fitTextToLimit(m.delta || 'Audited', 44);
         slide.addText(deltaLine, {
-          x: cardX + 0.18,
-          y: 3.4,
-          w: 3.57,
-          h: 0.36,
-          fontSize: 12.5,
+          x: cardX + 0.16,
+          y: 3.48,
+          w: 3.6,
+          h: 0.44,
+          fontSize: 11.5,
           bold: true,
           color: resolveDeltaHex(m.deltaState),
           fontFace: 'Arial',
@@ -2172,23 +2172,23 @@ export async function generatePresentationPptxBlob(
         const col = idx % 4;
         const row = Math.floor(idx / 4);
         const cardX = 0.5 + col * 3.12;
-        const cardY = 2.05 + row * 2.38;
+        const cardY = 2.02 + row * 2.42;
         slide.addShape(pptx.ShapeType.roundRect, {
           x: cardX,
           y: cardY,
           w: 2.95,
-          h: 2.2,
+          h: 2.28,
           rectRadius: 0.08,
           fill: { color: cardHex },
           line: { color: borderHex, width: 1 },
         });
         const headerStr = k.statusLabel ? `${k.label} · ${k.statusLabel}` : k.label;
-        slide.addText(fitTextToLimit(headerStr, 38), {
+        slide.addText(fitTextToLimit(headerStr, 31), {
           x: cardX + 0.14,
           y: cardY + 0.12,
           w: 2.67,
-          h: 0.46,
-          fontSize: 12.5,
+          h: 0.36,
+          fontSize: 10.5,
           bold: true,
           color: textSecondaryHex,
           fontFace: 'Arial',
@@ -2196,31 +2196,32 @@ export async function generatePresentationPptxBlob(
         });
         slide.addText(k.formattedValue, {
           x: cardX + 0.14,
-          y: cardY + 0.62,
+          y: cardY + 0.56,
           w: 2.67,
-          h: 0.48,
-          fontSize: 21,
+          h: 0.52,
+          fontSize: 20,
           bold: true,
           color: textPrimaryHex,
           fontFace: 'Arial',
         });
-        const targetStr = fitTextToLimit(k.targetSummaryText || 'No target set', 40);
+        const rawTarget = (k.targetSummaryText || 'No target set').split(' · ')[0];
+        const targetStr = fitTextToLimit(rawTarget, 34);
         slide.addText(targetStr, {
           x: cardX + 0.14,
-          y: cardY + 1.14,
+          y: cardY + 1.18,
           w: 2.67,
-          h: 0.44,
-          fontSize: 11.5,
+          h: 0.38,
+          fontSize: 10,
           color: textSecondaryHex,
           fontFace: 'Arial',
         });
         const deltaStr = k.deltaTextLabel || 'Audited';
         slide.addText(deltaStr, {
           x: cardX + 0.14,
-          y: cardY + 1.64,
+          y: cardY + 1.68,
           w: 2.67,
-          h: 0.38,
-          fontSize: 12.5,
+          h: 0.44,
+          fontSize: 11,
           bold: true,
           color: resolveDeltaHex(k.deltaState),
           fontFace: 'Arial',
@@ -2530,7 +2531,7 @@ function hexToRgbTuple(hex: string): [number, number, number] {
   ];
 }
 
-export function generatePresentationPdfDoc(params: BuildPresentationParams): {
+export function generatePresentationPdfDoc(params: PresentationBuildOptions): {
   doc: jsPDF;
   pageCount: number;
   slides: PresentationSlideSpec[];

@@ -322,6 +322,7 @@ test.describe('Executive Dashboard View Options Drawer, Single Floating Layer & 
       window.dispatchEvent(new CustomEvent('dataanalytix:set-tab', { detail: 'executive_dashboard' }));
     });
 
+    await expect(page.getByTestId('exec-view-options-trigger')).toBeVisible({ timeout: 15000 });
     const tourCard = page.getByTestId('first-run-coach-tour');
     await expect(tourCard).toBeVisible({ timeout: 10000 });
 
