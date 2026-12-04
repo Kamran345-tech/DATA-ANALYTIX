@@ -55,7 +55,7 @@ export const LandingPage: React.FC = () => {
       subtitle: 'Multi-Source Parsing',
       tab: 'upload' as const,
       desc: 'Auto-detects delimiters, ISO-8601 timestamps, currency symbols, and schema signatures across CSV, Excel, and JSON.',
-      metric: '0ms network hop',
+      metric: 'Local browser parsing',
       color: 'from-cyan-500 to-blue-500'
     },
     {
@@ -64,7 +64,7 @@ export const LandingPage: React.FC = () => {
       subtitle: 'Deterministic Auditing',
       tab: 'quality' as const,
       desc: 'Computes a 4D Data Quality Score, isolates nulls, flags statistical outliers via IQR, and deduplicates identical records.',
-      metric: '99.4% audit accuracy',
+      metric: '4D quality rule checks',
       color: 'from-blue-500 to-indigo-500'
     },
     {

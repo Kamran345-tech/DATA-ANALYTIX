@@ -314,7 +314,7 @@ export const ExportCenterView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-8 pb-16 animate-fadeIn max-w-5xl mx-auto">
+    <div data-testid="export-center-view" className="space-y-8 pb-16 animate-fadeIn max-w-5xl mx-auto">
       {/* Header */}
       <div className="bg-card border border-subtle rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1.5">

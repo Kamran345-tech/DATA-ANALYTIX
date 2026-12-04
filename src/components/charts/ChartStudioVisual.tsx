@@ -25,7 +25,12 @@ import {
   computeKeyInfluencers,
   generateSmartNarrative,
 } from '../../engine/chartStudioEngine';
-import { evaluateUnifiedKpiStatus, humanizeColumnLabel } from '../../analytics/engine';
+import {
+  compareChronologicalValues,
+  evaluateUnifiedKpiStatus,
+  humanizeColumnLabel,
+  isTimeAxisColumn,
+} from '../../analytics/engine';
 import { GeoScopeId } from './geo/geoDataLazy';
 
 const LazyOfflineGeoMap = React.lazy(() => import('./geo/OfflineGeoMap'));
@@ -229,7 +234,16 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
       }
     }
 
-    return Array.from(groups.values()).slice(0, 20);
+    const arr = Array.from(groups.values());
+    if (
+      isTimeAxisColumn(
+        categoryCol,
+        arr.map((g) => g.category)
+      )
+    ) {
+      arr.sort((a, b) => compareChronologicalValues(a.category, b.category));
+    }
+    return arr.slice(0, 20);
   }, [
     rows,
     categoryCol,
@@ -421,13 +435,41 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
       .slice(0, 4);
     const maxSegVal = Math.max(...observedSegments.map((s) => s.displayValue), 1);
 
+    if (influencers.insufficientSample) {
+      return (
+        <div
+          className="w-full rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs h-auto self-start"
+          data-testid="visual-key-influencers"
+        >
+          <div
+            className="flex items-center gap-2 min-w-0"
+            data-testid="key-influencers-insufficient"
+          >
+            <AlertTriangle className="w-3.5 h-3.5 text-[var(--warning)] shrink-0" />
+            <span
+              className="font-semibold text-[var(--text-primary)] truncate"
+              title={`${title || `Key influencers driving ${humanizeColumnLabel(metricCol, 'lower')}`} (raw columns: ${metricCol}, ${categoryCol})`}
+            >
+              {title || `Key influencers driving ${humanizeColumnLabel(metricCol, 'lower')}`}:
+            </span>
+            <span className="text-[var(--text-secondary)]">
+              {influencers.insufficientReason ||
+                `Not enough data to find reliable drivers (${rows.length} rows; requires ≥30 rows)`}
+            </span>
+          </div>
+          <span
+            className="text-xs font-mono text-[var(--text-secondary)] shrink-0"
+            data-testid="key-influencers-observed-breakdown"
+          >
+            Baseline avg: {fmtCompact(influencers.baselineMean)} ({rows.length} rows)
+          </span>
+        </div>
+      );
+    }
+
     return (
       <div
-        className={`w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] flex flex-col ${
-          influencers.insufficientSample
-            ? 'p-3.5 gap-2 h-auto self-start'
-            : 'p-4 gap-3 justify-between h-full'
-        }`}
+        className="w-full rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-card)] flex flex-col p-4 gap-3 justify-between h-full"
         data-testid="visual-key-influencers"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -451,76 +493,7 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
           </div>
         </div>
 
-        {influencers.insufficientSample ? (
-          <div className="flex flex-col gap-2">
-            <div
-              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-2.5 py-1.5 text-xs space-y-0.5"
-              data-testid="key-influencers-insufficient"
-            >
-              <div className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5 text-[var(--warning)] shrink-0" />
-                <span>
-                  {influencers.insufficientReason ||
-                    `Not enough data to find reliable drivers (${rows.length} rows)`}
-                </span>
-              </div>
-              <p className="text-[11px] text-[var(--text-secondary)] leading-snug">
-                Statistical lift requires ≥30 rows (3+ segments with ≥5 rows). Observed segment contribution:
-              </p>
-            </div>
-
-            {/* Compact Observed Segment Contribution Breakdown sized tightly to content */}
-            <div
-              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/35 px-2.5 py-2 space-y-1.5"
-              data-testid="key-influencers-observed-breakdown"
-            >
-              <div className="flex items-center justify-between text-[10px] font-semibold text-[var(--text-secondary)] uppercase tracking-wider">
-                <span>Observed {categoryCol} contribution</span>
-                <span>Share of {metricCol}</span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1.5">
-                {observedSegments.map((seg, idx) => {
-                  const sharePct = (seg.displayValue / totalSum) * 100;
-                  const segMean = seg.displayValue / Math.max(1, seg.count);
-                  const vsBaseRatio =
-                    influencers.baselineMean > 0
-                      ? segMean / influencers.baselineMean
-                      : 1;
-                  return (
-                    <div key={seg.category} className="space-y-0.5 text-[11px]">
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span
-                          className="font-medium text-[var(--text-primary)] truncate"
-                          title={`${seg.category} (${seg.count} rows)`}
-                        >
-                          {seg.category}{' '}
-                          <span className="text-[10px] text-[var(--text-secondary)]">
-                            ({seg.count}r)
-                          </span>
-                        </span>
-                        <span className="font-mono text-[var(--text-primary)] shrink-0">
-                          {fmtCompact(seg.displayValue)} ({sharePct.toFixed(0)}% ·{' '}
-                          {vsBaseRatio.toFixed(1)}x)
-                        </span>
-                      </div>
-                      <div className="w-full h-1.5 rounded-full bg-[var(--bg-card)] overflow-hidden">
-                        <div
-                          className="h-full rounded-full"
-                          style={{
-                            width: `${Math.min(100, Math.max(8, (seg.displayValue / maxSegVal) * 100))}%`,
-                            background:
-                              CHART_TOKEN_PALETTE[idx % CHART_TOKEN_PALETTE.length],
-                          }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 flex-1">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 flex-1">
             {/* Top Positive Drivers */}
             <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/50 p-3 space-y-2">
               <div className="text-xs font-semibold text-[var(--success)] flex items-center gap-1.5">
@@ -597,7 +570,6 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
               )}
             </div>
           </div>
-        )}
       </div>
     );
   }
@@ -779,10 +751,11 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
           </div>
         </div>
 
-        <div className="space-y-2">
+        <div className="space-y-2" role="list">
           {tasks.map((t, idx) => (
             <div
               key={t.name}
+              role="listitem"
               className="grid grid-cols-12 items-center gap-2 text-xs py-1 border-b border-[var(--border-subtle)]/60 last:border-none"
             >
               <div className="col-span-4 min-w-0">
@@ -878,13 +851,14 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
           </span>
         </div>
 
-        <div className="space-y-2 py-1">
+        <div className="space-y-2 py-1" role="list">
           {steps.map((s, idx) => {
             const widthPct = Math.min(100, Math.max(8, (Math.abs(s.delta) / maxAbs) * 100));
             const sharePct = (s.rawVal / totalSum) * 100;
             return (
               <div
                 key={s.label}
+                role="listitem"
                 onClick={() => onCategorySelect?.(s.label)}
                 className="grid grid-cols-12 items-center gap-2 text-xs rounded-lg p-1.5 hover:bg-[var(--bg-elevated)]/50 cursor-pointer transition-colors"
               >
@@ -1031,13 +1005,13 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
           </p>
         </div>
 
-        <div className="space-y-2 flex-1 flex flex-col justify-around">
+        <div className="space-y-2 flex-1 flex flex-col justify-around" role="list">
           {stages.map((st, idx) => {
             const widthPct = Math.max(14, Math.min(100, (st.displayValue / topVal) * 100));
             const prevVal = idx > 0 ? stages[idx - 1].displayValue : st.displayValue;
             const stepConvPct = prevVal > 0 ? (st.displayValue / prevVal) * 100 : 100;
             return (
-              <div key={st.category} className="space-y-1">
+              <div key={st.category} role="listitem" className="space-y-1">
                 <div className="flex items-center justify-between text-xs">
                   <span
                     className="font-medium text-[var(--text-primary)] truncate"
@@ -1149,14 +1123,14 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
             Quartiles: P25={fmtCompact(analyticsStats.p25)} • Median={fmtCompact(analyticsStats.median)} • P75={fmtCompact(analyticsStats.p75)} • Max={fmtCompact(analyticsStats.max)}
           </p>
         </div>
-        <div className="space-y-2">
+        <div className="space-y-2" role="list">
           {chartData.slice(0, 8).map((d, idx) => {
             const ratio = Math.min(
               100,
               Math.max(4, (d.displayValue / (analyticsStats.max || 1)) * 100)
             );
             return (
-              <div key={d.category} className="grid grid-cols-12 items-center gap-2 text-xs">
+              <div key={d.category} role="listitem" className="grid grid-cols-12 items-center gap-2 text-xs">
                 <div
                   className="col-span-4 truncate font-medium text-[var(--text-primary)]"
                   title={d.category}
@@ -2185,13 +2159,14 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
                     <g>
                       {(visualType === 'area' ||
                         visualType === 'area_stacked' ||
-                        visualType === 'area_100' ||
-                        visualType === 'line') && (
-                        <path
-                          d={areaPath}
-                          fill="url(#chart-area-soft-grad)"
-                        />
-                      )}
+                        visualType === 'area_100') &&
+                        coords.length >= 5 && (
+                          <path
+                            d={areaPath}
+                            fill="url(#chart-area-soft-grad)"
+                            data-testid="chart-filled-area"
+                          />
+                        )}
                       <path
                         d={linePath}
                         fill="none"

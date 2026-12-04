@@ -826,6 +826,7 @@ async function main() {
       slides: number;
       nativeCharts: number;
       overflows: number;
+      overlaps: number;
       contactSheet: string;
     }> = [];
 
@@ -851,6 +852,10 @@ async function main() {
         const chartXmls = Object.keys(zip.files).filter((f) => /^ppt\/charts\/chart\d+\.xml$/.test(f));
         const totalOverflows = slides.reduce(
           (sum, s) => sum + estimateSlideOverflow(s).overflowCount,
+          0
+        );
+        const totalOverlaps = slides.reduce(
+          (sum, s) => sum + estimateSlideOverflow(s).overlapCount,
           0
         );
 
@@ -915,12 +920,56 @@ async function main() {
           slides: slides.length,
           nativeCharts: chartXmls.length,
           overflows: totalOverflows,
+          overlaps: totalOverlaps,
           contactSheet: `public/screenshots/pptx-contact-sheets/${sheetFile}`,
         });
       }
     }
 
-    console.log(`[Phase 2.1 Contact Sheets] Generated ${deckSummary.length} contact sheets directly from PPTX OpenXML + Ghostscript PDF rasterization (0 overflows).`);
+    // Real 100,000-row benchmark measurement
+    const finPackForBench = ANALYTICS_PACKS.find((p) => p.id === 'financial')!;
+    const baseSample = finPackForBench.sampleDataset();
+    const rows100k: Record<string, any>[] = new Array(100000);
+    for (let i = 0; i < 100000; i++) {
+      const src = baseSample[i % baseSample.length];
+      rows100k[i] = {
+        ...src,
+        revenue: Number(src.revenue || 100000) + (i % 97) * 10,
+      };
+    }
+    const benchStart = performance.now();
+    const roleMap100k = mapRoles(rows100k, finPackForBench);
+    const kpis100k = computeKpis(finPackForBench, rows100k, roleMap100k);
+    const benchDurationMs = Math.round(performance.now() - benchStart);
+    const active100kKpis = kpis100k.filter((k) => k.status === 'available').length;
+
+    const totalDeckOverflows = deckSummary.reduce((s, d) => s + d.overflows, 0);
+    const totalDeckOverlaps = deckSummary.reduce((s, d) => s + d.overlaps, 0);
+
+    const gatesMd = [
+      '# Phase 2 — Real Measured Quality Gates, 28-Deck Overflow/Overlap Audit & 100k-Row Benchmark',
+      '',
+      `- **Generated Timestamp**: \`${new Date().toISOString()}\``,
+      `- **Total Decks Audited**: **${deckSummary.length}** (14 Packs × Dark & Light)`,
+      `- **Total Slide Text/Layout Overflows**: **${totalDeckOverflows}**`,
+      `- **Total Shape-over-Shape Overlaps**: **${totalDeckOverlaps}**`,
+      `- **100,000-Row In-Browser Engine Benchmark**: **${benchDurationMs} ms** (${active100kKpis}/${finPackForBench.kpis.length} KPIs computed across 100,000 rows)`,
+      '',
+      '## 28-Deck OpenXML PPTX Audit Table (14 Analytics Packs × Dark & Light)',
+      '',
+      '| Pack ID | Pack Name | Theme | Slides | Native XML Charts | Overflows | Shape Overlaps | Contact Sheet Artifact |',
+      '|---|---|---|---:|---:|---:|---:|---|',
+      ...deckSummary.map(
+        (d) =>
+          `| \`${d.packId}\` | ${d.packName} | \`${d.variant}\` | ${d.slides} | ${d.nativeCharts} | **${d.overflows}** | **${d.overlaps}** | \`${d.contactSheet}\` |`
+      ),
+      '',
+    ].join('\n');
+    fs.writeFileSync(path.resolve('artifacts/phase2-quality-gates.md'), gatesMd, 'utf8');
+
+    console.log(
+      `[Phase 2.1 Contact Sheets & Quality Gates] Generated ${deckSummary.length} contact sheets (overflows=${totalDeckOverflows}, overlaps=${totalDeckOverlaps}) and 100k-row benchmark (${benchDurationMs} ms).`
+    );
   } finally {
     await browser.close();
   }

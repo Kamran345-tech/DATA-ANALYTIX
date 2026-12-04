@@ -87,7 +87,16 @@
     --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-    /* Design System Type Scale (12 / 14 / 16 / 20 / 28 / 40) & Elevation Levels */
+    /* Unified Spacing Scale (4 / 8 / 12 / 16 / 24 / 32 / 48px) */
+    --space-1: 0.25rem;
+    --space-2: 0.5rem;
+    --space-3: 0.75rem;
+    --space-4: 1rem;
+    --space-5: 1.5rem;
+    --space-6: 2rem;
+    --space-7: 3rem;
+
+    /* Unified Type Scale (12 / 14 / 16 / 20 / 28 / 40px), 3 Radii (6 / 10 / 14px) & 2 Shadows */
     --type-xs: 0.75rem;
     --type-sm: 0.875rem;
     --type-base: 1rem;
@@ -99,7 +108,6 @@
     --radius-lg: 0.875rem;
     --elevation-1: 0 1px 3px 0 rgba(2, 6, 23, 0.35);
     --elevation-2: 0 8px 24px -6px rgba(2, 6, 23, 0.48);
-    --elevation-3: 0 18px 42px -10px rgba(2, 6, 23, 0.65);
 
     /* Unified Z-Index Scale (page 0, sticky 10, dropdown 20, drawer 30, modal 40, toast 50, tooltip 60) */
     --z-page: 0;

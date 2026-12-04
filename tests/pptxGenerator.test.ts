@@ -47,8 +47,9 @@ describe('Phase 4 & Part A1-A9: 13-Slide 16:9 PPTX Presentation Generator, Overf
       // 1 cover, 2 executive_summary, 3 kpis, 4-8 (5 key charts), 9 diagnostic, 10 predictive, 11 recommendations, 12 data_quality, 13 appendix
       expect(previewSlides.length).toBe(13);
       expect(previewSlides[0].kind).toBe('cover');
-      // Part A3: Slide 1 (cover) has NO stat cards (headlineMetrics is empty) and has coverMeta
+      // Story E2 & Part A3: Slide 1 (cover) has NO stat cards and NO duplicate KPI tiles
       expect(previewSlides[0].headlineMetrics.length).toBe(0);
+      expect(previewSlides[0].kpis.length).toBe(0);
       expect(previewSlides[0].coverMeta).toBeDefined();
 
       // Part A3: Slide 2 (executive_summary) has ONE headline and 3 stat cards, and no repeated bullets from Slide 1
@@ -70,6 +71,11 @@ describe('Phase 4 & Part A1-A9: 13-Slide 16:9 PPTX Presentation Generator, Overf
         expect(chartSlide.kind).toBe('charts');
         expect(chartSlide.chartBars.length).toBeGreaterThan(0);
         expect(chartSlide.nativeChart).toBeDefined();
+
+        // Story E3: Charts with fewer than 5 points never use filled area
+        if (chartSlide.chartBars.length < 5) {
+          expect(chartSlide.nativeChart!.chartType).not.toBe('area');
+        }
 
         // Part A5: If title mentions "vs" or "and", nativeChart must include >= 2 series
         const titleCheck = validateChartTitleAndSeries(
@@ -96,11 +102,11 @@ describe('Phase 4 & Part A1-A9: 13-Slide 16:9 PPTX Presentation Generator, Overf
       expect(previewSlides[9].kind).toBe('predictive');
       expect(previewSlides[9].nativeChart?.chartType).toBe('line');
 
-      // Part A2: Slide 11 (Recommendations) has 3-5 bullets, <= 110 chars each, contains Owner & Impact, and zero raw formulas
+      // Story E1 & Part A2: Slide 11 (Recommendations) has 3-4 bullets, <= 110 chars each, contains Owner & Impact, and zero raw formulas
       const recSlide = previewSlides[10];
       expect(recSlide.kind).toBe('recommendations');
       expect(recSlide.bullets.length).toBeGreaterThanOrEqual(3);
-      expect(recSlide.bullets.length).toBeLessThanOrEqual(5);
+      expect(recSlide.bullets.length).toBeLessThanOrEqual(4);
       for (const b of recSlide.bullets) {
         expect(b.length).toBeLessThanOrEqual(110);
         expect(b).toContain('Owner:');
@@ -111,10 +117,11 @@ describe('Phase 4 & Part A1-A9: 13-Slide 16:9 PPTX Presentation Generator, Overf
       expect(previewSlides[11].kind).toBe('data_quality');
       expect(previewSlides[12].kind).toBe('appendix');
 
-      // Part A1: Overflow check for EVERY slide of EVERY pack (0 overflows allowed)
+      // Part A1 & Story E1: Overflow & shape-over-shape overlap check for EVERY slide of EVERY pack (0 overflows and 0 overlaps allowed)
       for (const s of previewSlides) {
         const overflowReport = estimateSlideOverflow(s);
         expect(overflowReport.overflowCount).toBe(0);
+        expect(overflowReport.overlapCount).toBe(0);
         expect(s.title.length).toBeGreaterThan(10);
         expect(s.soWhat).toMatch(/^So what:/);
         expect(s.sourceFootnote).toContain('Source:');
@@ -297,13 +304,14 @@ describe('Phase 4 & Part A1-A9: 13-Slide 16:9 PPTX Presentation Generator, Overf
     expect(bestPackId).toBe('sales');
   });
 
-  it('Phase 2.1 (A8/A9): renders dark and light variant decks across all 14 packs (28 decks total) with 13 slides, native charts, and 0 text overflows', async () => {
+  it('Phase 2.1 (A8/A9): renders dark and light variant decks across all 14 packs (28 decks total) with 13 slides, native charts, 0 text overflows, and 0 shape overlaps', async () => {
     const deckReport: {
       Pack: string;
       Variant: 'dark' | 'light';
       Slides: number;
       NativeCharts: number;
       Overflows: number;
+      Overlaps: number;
       SizeKB: number;
     }[] = [];
 
@@ -329,10 +337,13 @@ describe('Phase 4 & Part A1-A9: 13-Slide 16:9 PPTX Presentation Generator, Overf
         expect(blob.size).toBeGreaterThan(25000);
 
         let totalOverflows = 0;
+        let totalOverlaps = 0;
         for (const s of slides) {
           const overflow = estimateSlideOverflow(s);
           totalOverflows += overflow.overflowCount;
+          totalOverlaps += overflow.overlapCount;
           expect(overflow.overflowCount).toBe(0);
+          expect(overflow.overlapCount).toBe(0);
         }
 
         const zip = await JSZip.loadAsync(await blob.arrayBuffer());
@@ -363,6 +374,7 @@ describe('Phase 4 & Part A1-A9: 13-Slide 16:9 PPTX Presentation Generator, Overf
           Slides: slideXmls.length,
           NativeCharts: chartXmls.length,
           Overflows: totalOverflows,
+          Overlaps: totalOverlaps,
           SizeKB: Math.round(blob.size / 1024),
         });
       }
@@ -486,6 +498,99 @@ describe('Phase 4 & Part A1-A9: 13-Slide 16:9 PPTX Presentation Generator, Overf
         const sortedAsc = [...dateCats].sort((a, b) => a.localeCompare(b));
         expect(dateCats).toEqual(sortedAsc);
         expect(dateCats[0]).toBe('2025-01-01');
+      }
+    }
+  });
+
+  it('Story E1: estimateSlideOverflow detects shape-over-shape overlap when Slide 11 action table sits under or overlaps the three guardrail cards', () => {
+    const finPack = getPackById('financial');
+    const rows = finPack.sampleDataset();
+    const columns = buildColumnsForRows(rows);
+
+    const slides = buildPresentationSlides({
+      datasetName: 'Financial & FP&A Sample Dataset',
+      scope: 'pack',
+      packId: 'financial',
+      rows,
+      columns,
+    });
+
+    const cleanSlide11 = slides.find((s) => s.kind === 'recommendations')!;
+    expect(cleanSlide11).toBeDefined();
+    expect(cleanSlide11.bullets.length).toBe(4);
+    const cleanReport = estimateSlideOverflow(cleanSlide11);
+    expect(cleanReport.overlapCount).toBe(0);
+    expect(cleanReport.overflowCount).toBe(0);
+
+    // Case A: Table bounding box explicitly overlaps the three guardrail cards (e.g. default 4.0" table height at y: 2.05..6.05 over cards at y: 4.78)
+    const overlappingTableBoxSlide11 = {
+      ...cleanSlide11,
+      layoutBoxes: (cleanSlide11.layoutBoxes || []).map((b) =>
+        b.id === 'action-plan-table' ? { ...b, h: 3.6 } : b
+      ),
+    };
+    const overlapBoxReport = estimateSlideOverflow(overlappingTableBoxSlide11);
+    expect(overlapBoxReport.hasOverlap).toBe(true);
+    expect(overlapBoxReport.overlapCount).toBeGreaterThanOrEqual(3);
+    expect(overlapBoxReport.overflowCount).toBeGreaterThanOrEqual(3);
+    expect(
+      overlapBoxReport.details.some((d) =>
+        /Shape overlap on Slide 11 \(recommendations\)/i.test(d)
+      )
+    ).toBe(true);
+
+    // Case B: Adding too many rows (6 action rows) so the computed table height (7 * 0.44 = 3.08", y: 2.05..5.13") overlaps the cards at y: 4.78"
+    const overloadedRowsSlide11 = {
+      ...cleanSlide11,
+      layoutBoxes: undefined,
+      bullets: [
+        ...cleanSlide11.bullets,
+        'Optimize Operating Margin %: Rebalance vendor terms — Owner: Finance Lead — Impact: +4% margin lift',
+        'Enforce Current Ratio: Automate treasury sweeps — Owner: Treasury VP — Impact: -12% idle cash',
+      ],
+    };
+    const overloadedReport = estimateSlideOverflow(overloadedRowsSlide11);
+    expect(overloadedReport.hasOverlap).toBe(true);
+    expect(overloadedReport.overlapCount).toBeGreaterThanOrEqual(3);
+    expect(
+      overloadedReport.details.some((d) =>
+        /Recommended Actions Table.*overlaps.*Strategic Guardrail Card/i.test(d)
+      )
+    ).toBe(true);
+  });
+
+  it('Story E2 & E3: Slide 1 omits duplicate KPI tiles and charts with < 5 points never use filled area', async () => {
+    const finPack = getPackById('financial');
+    // 3 monthly periods (< 5 points)
+    const rows = finPack.sampleDataset();
+    const columns = buildColumnsForRows(rows);
+
+    const { blob, slides } = await generatePresentationPptxBlob({
+      datasetName: 'Financial & FP&A Sample Dataset',
+      scope: 'pack',
+      packId: 'financial',
+      rows,
+      columns,
+    });
+
+    // Slide 1 has title, short headline (soWhat), and scope table, with 0 duplicate KPI tiles
+    const coverSlide = slides[0];
+    expect(coverSlide.kind).toBe('cover');
+    expect(coverSlide.kpis.length).toBe(0);
+    expect(coverSlide.headlineMetrics.length).toBe(0);
+    expect(coverSlide.coverMeta?.datasetName).toBe('Financial & FP&A Sample Dataset');
+
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+    const slide1Xml = await zip.file('ppt/slides/slide1.xml')!.async('string');
+    expect(slide1Xml).toContain('Dataset Name');
+    expect(slide1Xml).toContain('Time Period &amp; Horizon');
+    expect(slide1Xml).not.toContain('Industry benchmark');
+
+    // Slide 4 (Actual vs Budget Revenue over 3 date points) has < 5 points so it uses line/bar instead of area
+    const chartSlides = slides.filter((s) => s.kind === 'charts');
+    for (const cs of chartSlides) {
+      if (cs.chartBars.length < 5) {
+        expect(cs.nativeChart?.chartType).not.toBe('area');
       }
     }
   });

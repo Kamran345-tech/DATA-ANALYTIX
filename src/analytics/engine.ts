@@ -1306,6 +1306,123 @@ export function computeKpis(
   });
 }
 
+const ENGINE_MONTH_INDEX_MAP: Record<string, number> = {
+  jan: 0,
+  january: 0,
+  feb: 1,
+  february: 1,
+  mar: 2,
+  march: 2,
+  apr: 3,
+  april: 3,
+  may: 4,
+  jun: 5,
+  june: 5,
+  jul: 6,
+  july: 6,
+  aug: 7,
+  august: 7,
+  sep: 8,
+  sept: 8,
+  september: 8,
+  oct: 9,
+  october: 9,
+  nov: 10,
+  november: 10,
+  dec: 11,
+  december: 11,
+};
+
+export function parseChronologicalValue(raw: unknown): number | null {
+  const s = String(raw ?? '').trim();
+  if (!s) return null;
+
+  const isoMatch = s.match(/^(\d{4})[-/](\d{1,2})(?:[-/](\d{1,2}))?(?:[T\s].*)?$/);
+  if (isoMatch) {
+    const y = Number(isoMatch[1]);
+    const m = Number(isoMatch[2]);
+    const d = isoMatch[3] ? Number(isoMatch[3]) : 1;
+    return Date.UTC(y, Math.max(0, m - 1), d);
+  }
+
+  const yqMatch = s.match(/^(\d{4})[-/\s]*Q([1-4])$/i);
+  if (yqMatch) {
+    return Date.UTC(Number(yqMatch[1]), (Number(yqMatch[2]) - 1) * 3, 1);
+  }
+
+  const qyMatch = s.match(/^Q([1-4])[-/\s']*(\d{2,4})$/i);
+  if (qyMatch) {
+    const rawY = Number(qyMatch[2]);
+    const y = rawY < 100 ? 2000 + rawY : rawY;
+    return Date.UTC(y, (Number(qyMatch[1]) - 1) * 3, 1);
+  }
+
+  const myMatch = s.match(/^([A-Za-z]{3,9})(?:[\s\-',/]+(\d{2,4}))?$/);
+  if (myMatch) {
+    const mIdx = ENGINE_MONTH_INDEX_MAP[myMatch[1].toLowerCase()];
+    if (mIdx !== undefined) {
+      const rawY = myMatch[2] ? Number(myMatch[2]) : 2025;
+      const y = rawY < 100 ? 2000 + rawY : rawY;
+      return Date.UTC(y, mIdx, 1);
+    }
+  }
+
+  const ymWordMatch = s.match(/^(\d{4})[\s\-/]+([A-Za-z]{3,9})$/);
+  if (ymWordMatch) {
+    const mIdx = ENGINE_MONTH_INDEX_MAP[ymWordMatch[2].toLowerCase()];
+    if (mIdx !== undefined) {
+      return Date.UTC(Number(ymWordMatch[1]), mIdx, 1);
+    }
+  }
+
+  const wpMatch = s.match(/^(?:W|Wk|Week|P|Period|Day|D)\s*(\d+)$/i);
+  if (wpMatch) {
+    return Number(wpMatch[1]);
+  }
+
+  const yearOnlyMatch = s.match(/^(19\d{2}|20\d{2})$/);
+  if (yearOnlyMatch) {
+    return Date.UTC(Number(yearOnlyMatch[1]), 0, 1);
+  }
+
+  return null;
+}
+
+export function isTimeAxisColumn(
+  colName: string | null | undefined,
+  sampleValues: unknown[],
+  explicitDataType?: string
+): boolean {
+  const name = String(colName ?? '').trim();
+  if (!name) return false;
+  if (explicitDataType === 'date') return true;
+  if (
+    /^(date|month|period|quarter|year|week|day|timestamp|fiscal_period|cohort_month|order_date|close_date|hire_date|admission_date|transaction_date|tareekh)$/i.test(
+      name
+    ) ||
+    /(?:^|_)(?:date|month|quarter|week|period|year)(?:$|_)/i.test(name)
+  ) {
+    return true;
+  }
+  const nonEmpty = sampleValues
+    .map((v) => String(v ?? '').trim())
+    .filter((v) => v.length > 0 && v !== 'Other');
+  if (nonEmpty.length >= 2) {
+    const hits = nonEmpty.filter((v) => parseChronologicalValue(v) !== null).length;
+    if (hits / nonEmpty.length >= 0.6) return true;
+  }
+  return false;
+}
+
+export function compareChronologicalValues(a: unknown, b: unknown): number {
+  const ka = parseChronologicalValue(a);
+  const kb = parseChronologicalValue(b);
+  if (ka !== null && kb !== null && ka !== kb) {
+    return ka - kb;
+  }
+  return String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true });
+}
+
 function aggregateChartRows(
   rows: Record<string, any>[],
   xCol: string,
@@ -1348,17 +1465,8 @@ function aggregateChartRows(
   }
 
   const keys = Array.from(groups.keys());
-  const dateLikeCount = keys.filter((k) =>
-    /^(?:\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?|\d{4}[-/\s]*Q[1-4]|Q[1-4][-/\s']*\d{2,4})$/i.test(
-      k.trim()
-    )
-  ).length;
-  if (keys.length >= 2 && dateLikeCount / keys.length >= 0.6) {
-    result.sort((a, b) =>
-      String(a[xCol] ?? '').localeCompare(String(b[xCol] ?? ''), undefined, {
-        numeric: true,
-      })
-    );
+  if (isTimeAxisColumn(xCol, keys)) {
+    result.sort((a, b) => compareChronologicalValues(a[xCol], b[xCol]));
   }
 
   return result.slice(0, 24);
@@ -1367,7 +1475,6 @@ function aggregateChartRows(
 /**
  * Builds a complete, lens-ready pack dashboard reusing profileDataset,
  * buildDataModel, and chartRecommendationEngine.
- * Optimized to run in < 500ms even on 100,000+ rows.
  */
 export function buildDashboard(
   packOrId: AnalyticsPackConfig | PackId,
@@ -1466,6 +1573,14 @@ export function buildDashboard(
 
       const aggregated = aggregateChartRows(rows, xCol, mappedYCols, agg);
       const sampled = sampleRowsForChart(aggregated).rows;
+      if (chartType === 'area' && sampled.length < 5) {
+        chartType = isTimeAxisColumn(
+          xCol,
+          sampled.map((r) => r[xCol])
+        )
+          ? 'line'
+          : 'bar';
+      }
 
       return {
         id: chartCfg.id,

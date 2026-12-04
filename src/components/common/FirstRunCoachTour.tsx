@@ -225,10 +225,24 @@ export const FirstRunCoachTour: React.FC = () => {
         ? Math.max(desktopFloorTop, ...kpiRects.map((f) => Math.round(f.bottom + 14)))
         : Math.max(desktopFloorTop, vh - CARD_H - 24);
 
-    // At 1024px (or <= 1180px width), dock bottom-right so it never covers sidebar items or KPI cards
+    // At 1024px (or <= 1180px width), dock bottom-right (or below target if bottom-right would intersect target) so it never covers sidebar items, KPI cards, or the control it explains
     if (vw <= 1180) {
-      const dockLeft = Math.max(minSafeLeftBesideSidebar, vw - CARD_W - 20);
-      const dockTop = Math.max(64, vh - CARD_H - 20);
+      let dockLeft = Math.max(minSafeLeftBesideSidebar, vw - CARD_W - 20);
+      let dockTop = Math.max(64, vh - CARD_H - 20);
+      if (targetRect && targetRect.width > 0) {
+        const dockBox = {
+          left: dockLeft,
+          top: dockTop,
+          right: dockLeft + CARD_W,
+          bottom: dockTop + CARD_H,
+        };
+        if (rectsIntersect(dockBox, targetRect, 12)) {
+          dockTop =
+            targetRect.top > vh / 2
+              ? Math.max(64, Math.round(targetRect.top - CARD_H - 16))
+              : Math.min(vh - CARD_H - 16, Math.round(targetRect.bottom + 16));
+        }
+      }
       setDesktopPos({
         left: dockLeft,
         top: dockTop,
@@ -300,6 +314,34 @@ export const FirstRunCoachTour: React.FC = () => {
     });
   }, [currentStep.targetSelector, isOpen]);
 
+  const completeOrSkipTour = useCallback(() => {
+    setIsOpen(false);
+    if (typeof document !== 'undefined') {
+      document.documentElement.removeAttribute('data-coach-tour-open');
+      document.querySelectorAll('[data-coach-spotlight="true"]').forEach((el) => {
+        el.removeAttribute('data-coach-spotlight');
+      });
+    }
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        window.localStorage.setItem(COACH_TOUR_STORAGE_KEY, 'true');
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        completeOrSkipTour();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, completeOrSkipTour]);
+
   useEffect(() => {
     computePlacementAndSpotlight();
     window.addEventListener('resize', computePlacementAndSpotlight);
@@ -336,23 +378,6 @@ export const FirstRunCoachTour: React.FC = () => {
 
   const flags = loadFeatureFlags();
   if (!flags.designSystemV3 || !isOpen) return null;
-
-  const completeOrSkipTour = () => {
-    setIsOpen(false);
-    if (typeof document !== 'undefined') {
-      document.documentElement.removeAttribute('data-coach-tour-open');
-      document.querySelectorAll('[data-coach-spotlight="true"]').forEach((el) => {
-        el.removeAttribute('data-coach-spotlight');
-      });
-    }
-    if (typeof window !== 'undefined' && window.localStorage) {
-      try {
-        window.localStorage.setItem(COACH_TOUR_STORAGE_KEY, 'true');
-      } catch {
-        // ignore
-      }
-    }
-  };
 
   const StepIcon = currentStep.icon;
   const isLastStep = stepIdx === COACH_STEPS.length - 1;

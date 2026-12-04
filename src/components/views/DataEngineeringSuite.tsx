@@ -274,7 +274,7 @@ DIVIDE([Total ${primaryMetric}] - SUM('${tableName}'[COGS]), [Total ${primaryMet
           </div>
 
           <div className="px-3 py-1.5 rounded-xl border text-xs font-mono bg-elevated text-secondary border-subtle">
-            <span>Latency: 1.4ms</span>
+            <span>Mode: In-Browser Engine</span>
           </div>
         </div>
       </div>
@@ -303,7 +303,7 @@ DIVIDE([Total ${primaryMetric}] - SUM('${tableName}'[COGS]), [Total ${primaryMet
               step: '01. SOURCE DATA',
               title: project.sourceFileName || 'data_source.csv',
               metric: 'Multi-Format Ingestion',
-              latency: '0.2ms',
+              latency: 'Local File',
               status: 'Connected',
               desc: 'Supports CSV, XLSX, JSON, Parquet, and live SQL database servers'
             },
@@ -312,7 +312,7 @@ DIVIDE([Total ${primaryMetric}] - SUM('${tableName}'[COGS]), [Total ${primaryMet
               step: '02. DATA INGESTION',
               title: 'Type Inference & Parser',
               metric: `${cleanRows.length.toLocaleString()} Records`,
-              latency: '0.4ms',
+              latency: 'Deterministic',
               status: 'Ingested',
               desc: 'Automated delimiter detection, UTF-8 decoding, and type casting'
             },
@@ -321,7 +321,7 @@ DIVIDE([Total ${primaryMetric}] - SUM('${tableName}'[COGS]), [Total ${primaryMet
               step: '03. RAW STORAGE',
               title: 'Bronze Lake Partition',
               metric: 'Immutable Raw Backup',
-              latency: '0.1ms',
+              latency: 'In-Memory',
               status: 'Archived',
               desc: 'Preserves untouched raw dataset snapshot per Section 4 governance'
             },
@@ -330,7 +330,7 @@ DIVIDE([Total ${primaryMetric}] - SUM('${tableName}'[COGS]), [Total ${primaryMet
               step: '04. DATA VALIDATION',
               title: 'Schema Integrity Tests',
               metric: `${qualityReport.overallScore}% Passed`,
-              latency: '0.5ms',
+              latency: 'Rule Check',
               status: 'Validated',
               desc: 'dbt and Great Expectations assertions auditing types and keys'
             },
@@ -339,7 +339,7 @@ DIVIDE([Total ${primaryMetric}] - SUM('${tableName}'[COGS]), [Total ${primaryMet
               step: '05. DATA CLEANING',
               title: 'Silver Cleanse Engine',
               metric: `${transformations.length} Steps Logged`,
-              latency: '0.6ms',
+              latency: 'Audited',
               status: 'Certified',
               desc: 'Whitespace trimming, null imputation, deduplication, and outlier caps'
             },
@@ -348,7 +348,7 @@ DIVIDE([Total ${primaryMetric}] - SUM('${tableName}'[COGS]), [Total ${primaryMet
               step: '06. TRANSFORMATION',
               title: 'Gold Business Logic',
               metric: 'Reconciled Math',
-              latency: '0.3ms',
+              latency: 'Verified',
               status: 'Computed',
               desc: 'Calculated metrics, currency formatting, and business rule evaluation'
             },
@@ -357,7 +357,7 @@ DIVIDE([Total ${primaryMetric}] - SUM('${tableName}'[COGS]), [Total ${primaryMet
               step: '07. DATA MODELING',
               title: 'Kimball Star Schema',
               metric: `${dataModel.tables.length} Tables, ${dataModel.relationships.length} Joins`,
-              latency: '0.3ms',
+              latency: '1:N Schema',
               status: 'Modeled',
               desc: 'Automated Fact table normalization and 1:N Dimension key mapping'
             },
@@ -366,7 +366,7 @@ DIVIDE([Total ${primaryMetric}] - SUM('${tableName}'[COGS]), [Total ${primaryMet
               step: '08. DATA WAREHOUSE',
               title: 'Analytical Store & DDL',
               metric: 'In-Memory OLAP',
-              latency: '0.2ms',
+              latency: 'AlaSQL',
               status: 'Indexed',
               desc: 'PostgreSQL/MySQL DDL schemas, primary/foreign indexing, and views'
             },
@@ -375,7 +375,7 @@ DIVIDE([Total ${primaryMetric}] - SUM('${tableName}'[COGS]), [Total ${primaryMet
               step: '09. ANALYTICS',
               title: 'DAX & Statistical Core',
               metric: 'Verified Formulas',
-              latency: '0.2ms',
+              latency: 'Exact Math',
               status: 'Aggregated',
               desc: 'Time intelligence, YoY variance, Holt-Winters trend forecasts, and EDA'
             },
@@ -384,7 +384,7 @@ DIVIDE([Total ${primaryMetric}] - SUM('${tableName}'[COGS]), [Total ${primaryMet
               step: '10. DASHBOARDS & REPORTS',
               title: 'PBIP & Executive Deck',
               metric: 'Live Presentation',
-              latency: '0.1ms',
+              latency: 'Client-Side',
               status: 'Delivered',
               desc: 'Interactive Power BI slicers, C-suite deck, and 14-folder export zip'
             }

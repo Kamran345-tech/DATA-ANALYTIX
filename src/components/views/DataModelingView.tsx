@@ -914,10 +914,10 @@ export const DataModelingView: React.FC = () => {
 
               <div className="space-y-3 text-xs font-sans leading-relaxed">
                 <p className="text-secondary">
-                  <strong className="text-primary">Partition Key Recommendation:</strong> Recommend partitioning <code className="text-accent font-mono">Fact_Sales</code> by <code className="text-accent font-mono">OrderDate</code> (Daily/Monthly buckets) to reduce warehouse query scan costs by ~72%.
+                  <strong className="text-primary">Partition Key Recommendation:</strong> Recommend partitioning <code className="text-accent font-mono">Fact_Sales</code> by <code className="text-accent font-mono">OrderDate</code> (Daily/Monthly buckets) to prune warehouse query scans across date-filtered workloads.
                 </p>
                 <p className="text-secondary">
-                  <strong className="text-primary">Clustering / Sort Key:</strong> Cluster by <code className="text-[var(--info)] font-mono">CustomerID</code> and <code className="text-[var(--info)] font-mono">ProductID</code> for sub-second join performance across Star Schema tables.
+                  <strong className="text-primary">Clustering / Sort Key:</strong> Cluster by <code className="text-[var(--info)] font-mono">CustomerID</code> and <code className="text-[var(--info)] font-mono">ProductID</code> for star-schema join integrity across dimension tables.
                 </p>
               </div>
             </div>

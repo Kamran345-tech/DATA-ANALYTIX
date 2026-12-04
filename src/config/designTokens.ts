@@ -193,6 +193,44 @@ export const DESIGN_TOKENS = {
     body: 'Inter',
     mono: 'JetBrains Mono',
   },
+  scales: {
+    spacing: {
+      '--space-1': '0.25rem',
+      '--space-2': '0.5rem',
+      '--space-3': '0.75rem',
+      '--space-4': '1rem',
+      '--space-5': '1.5rem',
+      '--space-6': '2rem',
+      '--space-7': '3rem',
+    },
+    typography: {
+      '--type-xs': '0.75rem',
+      '--type-sm': '0.875rem',
+      '--type-base': '1rem',
+      '--type-lg': '1.25rem',
+      '--type-xl': '1.75rem',
+      '--type-2xl': '2.5rem',
+    },
+    radii: {
+      '--radius-sm': '0.375rem',
+      '--radius-md': '0.625rem',
+      '--radius-lg': '0.875rem',
+    },
+    shadows: {
+      dark: {
+        '--elevation-1': '0 1px 3px 0 rgba(2, 6, 23, 0.35)',
+        '--elevation-2': '0 8px 24px -6px rgba(2, 6, 23, 0.48)',
+      },
+      light: {
+        '--elevation-1': '0 1px 2px 0 rgba(15, 23, 42, 0.05)',
+        '--elevation-2': '0 6px 18px -4px rgba(15, 23, 42, 0.08)',
+      },
+    },
+    iconStyle: {
+      library: 'lucide-react',
+      strokeWidth: 2,
+    },
+  },
   printLayout: {
     format: 'a4' as const,
     marginMm: 20,

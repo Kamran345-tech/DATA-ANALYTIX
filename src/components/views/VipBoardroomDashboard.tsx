@@ -50,6 +50,8 @@ import {
   formatKpiMetric,
   humanizeColumnLabel,
   formatTrendChartTitle,
+  compareChronologicalValues,
+  isTimeAxisColumn,
 } from '../../analytics';
 import {
   ChartStudioVisualType,
@@ -141,9 +143,9 @@ export const VIP_LAYOUT_TEMPLATES: VipLayoutTemplate[] = [
     name: 'Customer 360',
     tagline: 'Cohort retention trajectory, churn key influencers, treemap share & NPS targets',
     defaultPackId: 'customer',
-    headlineVisual: 'area_stacked',
-    secondaryVisual: 'key_influencers',
-    tertiaryVisual: 'treemap',
+    headlineVisual: 'line',
+    secondaryVisual: 'treemap',
+    tertiaryVisual: 'funnel',
     showGeoMap: true,
     defaultGeoScope: 'us-states',
   },
@@ -332,22 +334,39 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
   const canWebShare =
     typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
-  // Keyboard navigation in Presentation Mode (ArrowRight/Down, ArrowLeft/Up, Escape)
+  // Keyboard navigation in Presentation Mode + Escape to skip/dismiss guided tour or drawers
   useEffect(() => {
-    if (!isPresentationMode) return;
     const totalSections = 5;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        e.preventDefault();
-        setIsPresentationMode(false);
-      } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+        if (boardTourStep !== null) {
+          e.preventDefault();
+          setBoardTourStep(null);
+          localStorage.setItem('dataanalytix_vip_board_tour_seen', 'true');
+          return;
+        }
+        if (selectedKpiId !== null) {
+          e.preventDefault();
+          setSelectedKpiId(null);
+          return;
+        }
+        if (showLineageModal) {
+          e.preventDefault();
+          setShowLineageModal(false);
+          return;
+        }
+        if (isPresentationMode) {
+          e.preventDefault();
+          setIsPresentationMode(false);
+        }
+      } else if (isPresentationMode && (e.key === 'ArrowRight' || e.key === 'ArrowDown')) {
         e.preventDefault();
         setPresentationSection((prev) => {
           const next = (prev + 1) % totalSections;
           sectionRefs.current[next]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
           return next;
         });
-      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      } else if (isPresentationMode && (e.key === 'ArrowLeft' || e.key === 'ArrowUp')) {
         e.preventDefault();
         setPresentationSection((prev) => {
           const next = (prev - 1 + totalSections) % totalSections;
@@ -358,7 +377,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isPresentationMode]);
+  }, [isPresentationMode, boardTourStep, selectedKpiId, showLineageModal]);
 
   const roleMap = useMemo(() => mapRoles(activeRows, activePack), [activeRows, activePack]);
   const computedKpis = useMemo(
@@ -424,13 +443,30 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
   }, [activeRows, roleMap]);
 
   const filteredRows: Record<string, any>[] = useMemo(() => {
-    if (!crossFilterCategory) return activeRows;
-    const subset = activeRows.filter(
-      (r: Record<string, any>) =>
-        String(r[categoryCol] ?? '') === crossFilterCategory ||
-        String(r[dateCol] ?? '') === crossFilterCategory
-    );
-    return subset.length > 0 ? subset : activeRows;
+    const base = !crossFilterCategory
+      ? activeRows
+      : (() => {
+          const subset = activeRows.filter(
+            (r: Record<string, any>) =>
+              String(r[categoryCol] ?? '') === crossFilterCategory ||
+              String(r[dateCol] ?? '') === crossFilterCategory
+          );
+          return subset.length > 0 ? subset : activeRows;
+        })();
+
+    if (
+      dateCol &&
+      base.length >= 2 &&
+      isTimeAxisColumn(
+        dateCol,
+        base.map((r) => r[dateCol])
+      )
+    ) {
+      return [...base].sort((a, b) =>
+        compareChronologicalValues(a[dateCol], b[dateCol])
+      );
+    }
+    return base;
   }, [activeRows, crossFilterCategory, categoryCol, dateCol]);
 
   // Primary KPI unified status & target resolution (shared across Hero KPI card, Target Gauge, and Story Line)
@@ -680,7 +716,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
     <div
       ref={boardRef}
       data-testid="vip-boardroom-dashboard"
-      className={`space-y-4 transition-all duration-200 ${
+      className={`space-y-2 transition-all duration-200 ${
         isPresentationMode
           ? 'fixed inset-0 z-[100] overflow-y-auto bg-[var(--bg-app)] p-6 sm:p-8'
           : ''
@@ -745,14 +781,14 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
       {flags.premiumUX && showRecognitionBanner && !isPresentationMode && (
         <div
           data-testid="vip-recognition-banner"
-          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          className="rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-1.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
         >
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <CheckCircle2 className="w-4 h-4 text-[var(--accent)] shrink-0" />
             <p
               data-testid="vip-recognition-message"
               title={`We recognised your data as ${activePack.name} (${detectedConfidence}%). Here is your board view.`}
-              className="text-xs sm:text-sm font-medium text-[var(--text-primary)] break-words"
+              className="text-xs font-medium text-[var(--text-primary)] break-words"
             >
               We recognised your data as{' '}
               <strong className="font-bold">{activePack.name}</strong> ({detectedConfidence}%). Here is your board view.
@@ -764,7 +800,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
               type="button"
               data-testid="vip-banner-download-deck"
               onClick={handleExportVipPptx}
-              className="px-3.5 py-1.5 rounded-lg bg-[var(--accent)] text-[var(--text-on-accent)] text-xs font-semibold hover:opacity-90 transition-opacity inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-2.5 py-1 rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--text-on-accent)] text-xs font-semibold hover:opacity-90 transition-opacity inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Download deck</span>
@@ -779,7 +815,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
                   setShowMoreMenu((v) => !v);
                 }
               }}
-              className="px-3.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--accent)] text-xs font-medium transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-2.5 py-1 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--accent)] text-xs font-medium transition-colors inline-flex items-center gap-1.5 cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
               <span>Change pack</span>
@@ -792,20 +828,20 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
       {!isPresentationMode && (
       <div
         data-testid="vip-control-bar"
-        className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 flex flex-col gap-3 print:hidden"
+        className="rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-2 flex flex-col gap-1.5 print:hidden"
       >
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start sm:items-center gap-2.5 min-w-0 shrink-0">
-              <div className="w-9 h-9 rounded-xl bg-[var(--accent)]/15 border border-[var(--accent)]/40 flex items-center justify-center shrink-0">
-                <Crown className="w-5 h-5 text-[var(--accent)]" />
+        <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-start sm:items-center gap-2 min-w-0 shrink-0">
+              <div className="w-7 h-7 rounded-lg bg-[var(--accent)]/15 border border-[var(--accent)]/40 flex items-center justify-center shrink-0">
+                <Crown className="w-4 h-4 text-[var(--accent)]" />
               </div>
               <div className="min-w-0">
                 <div className="flex flex-wrap lg:flex-nowrap items-center gap-2">
                   <h2
                     data-testid="vip-board-header-title"
                     title={`${activePack.name} — Board View (VIP Boardroom)`}
-                    className="text-sm sm:text-base font-bold text-[var(--text-primary)] lg:whitespace-nowrap"
+                    className="text-sm font-bold text-[var(--text-primary)] lg:whitespace-nowrap"
                   >
                     {activePack.name} — {flags.premiumUX ? 'Board View' : 'VIP Boardroom'}
                   </h2>
@@ -816,19 +852,13 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
                     {activeLayout.name}
                   </span>
                 </div>
-                <p
-                  title={activeLayout.tagline}
-                  className="text-xs text-[var(--text-secondary)] break-words"
-                >
-                  {activeLayout.tagline}
-                </p>
               </div>
             </div>
 
             {flags.premiumUX ? (
               <div
                 data-testid="vip-header-four-controls"
-                className="flex items-center gap-2 shrink-0"
+                className="flex items-center gap-1.5 shrink-0"
               >
                 {/* Control 2: Download (one menu with PPTX, PDF, PNG) */}
                 <div className="relative">
@@ -840,7 +870,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
                       setShowDownloadMenu((v) => !v);
                       setShowMoreMenu(false);
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer whitespace-nowrap"
                   >
                     <Download className="w-3.5 h-3.5 text-[var(--accent)]" />
                     <span>Download</span>
@@ -892,7 +922,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
                   }}
                   data-testid="vip-presentation-mode-btn"
                   title="Full-Screen Presentation Mode (Arrow keys navigate, Esc exits)"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent)] text-[var(--text-primary)] text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent)] text-[var(--text-primary)] text-xs font-semibold cursor-pointer whitespace-nowrap"
                 >
                   {isPresentationMode ? (
                     <>
@@ -917,7 +947,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
                       setShowMoreMenu((v) => !v);
                       setShowDownloadMenu(false);
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer whitespace-nowrap"
                     title="More board options (Show as, Suggest a chart, Board tour)"
                   >
                     <MoreHorizontal className="w-3.5 h-3.5" />
@@ -994,7 +1024,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
               role="group"
               aria-label="Board layout templates"
               data-testid="vip-template-switcher"
-              className="flex flex-nowrap items-center gap-1.5 p-1 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] overflow-x-auto w-full"
+              className="flex flex-nowrap items-center gap-1.5 p-0.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] overflow-x-auto w-full"
             >
               {VIP_LAYOUT_TEMPLATES.map((tpl) => (
                 <button
@@ -1009,7 +1039,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
                     }
                   }}
                   data-testid={`vip-template-${tpl.id}`}
-                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     selectedLayoutId === tpl.id
                       ? 'bg-[var(--accent)] text-[var(--text-on-accent)] font-semibold'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1120,7 +1150,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
         </div>
 
         {/* Deliverable 3 & 2: Trust & Lineage Strip + Period Comparison Control */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[var(--border-subtle)]/70 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[var(--border-subtle)]/70 text-xs">
           <div
             role="button"
             tabIndex={0}
@@ -1350,12 +1380,12 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
         </div>
       )}
 
-      {/* SECTION 0: RICH KEY NUMBERS BAND (4 Hero Cards with Sparkline, Target Progress Bar, Status Dot & Click-to-Inspect Side Panel) */}
+      {/* SECTION 0: RICH KEY NUMBERS BAND (4 Hero Cards in 1 row at >=1024px for Story B1 above-the-fold first impression) */}
       <div
         ref={(el) => {
           sectionRefs.current[0] = el;
         }}
-        className={`grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 items-stretch rounded-xl transition-all duration-200 ${
+        className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 items-stretch rounded-[var(--radius-lg)] transition-all duration-200 ${
           isPresentationMode && presentationSection === 0
             ? 'ring-2 ring-[var(--accent)] p-2'
             : ''
@@ -1398,8 +1428,6 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
             goodDir === 'down' ? 'Lower is better' : 'Higher is better'
           }`;
 
-          // Sparkline built ONLY from the KPI's own per-period time series (group by date column per period using that KPI's formula).
-          // If fewer than 3 distinct periods exist, kpi.sparkline is [] and the sparkline is hidden.
           const realSeries = Array.isArray(kpi.sparkline) ? kpi.sparkline : [];
           const hasSparkline = realSeries.length >= 3;
 
@@ -1438,16 +1466,16 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
               title={`${kpi.label}: ${kpi.formattedValue}${
                 deltaEv.hasDelta ? ` (${deltaEv.textLabel} ${comparisonSuffix})` : ''
               } · ${formulaTooltip} · Click to inspect formula, assumptions, and drivers`}
-              className={`rounded-xl border bg-[var(--bg-card)] p-4 flex flex-col justify-between gap-2.5 cursor-pointer transition-all duration-150 hover:border-[var(--accent)] ${
+              className={`rounded-[var(--radius-lg)] border bg-[var(--bg-card)] px-2.5 py-2 flex flex-col justify-between gap-1 cursor-pointer transition-all duration-150 hover:border-[var(--accent)] ${
                 isSelectedCard
                   ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]'
                   : 'border-[var(--border-subtle)]'
               }`}
             >
-              {/* Top Row: KPI Label + Semantic Status Dot & Label (only when real target or real comparison delta exists) */}
-              <div className="flex items-start justify-between gap-2">
+              {/* Top Row: KPI Label + Semantic Status Dot & Label */}
+              <div className="flex items-start justify-between gap-1.5">
                 <span
-                  className="text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)] break-words"
+                  className="text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)] break-words leading-tight"
                   title={kpi.label}
                 >
                   {kpi.label}
@@ -1458,7 +1486,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
                     title={`Status: ${unifiedEval.statusLabel} (${
                       goodDir === 'down' ? 'Lower is better' : 'Higher is better'
                     })`}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)] shrink-0"
+                    className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)] shrink-0"
                   >
                     <span
                       className="w-1.5 h-1.5 rounded-full shrink-0"
@@ -1469,11 +1497,11 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
                 )}
               </div>
 
-              {/* Middle Row: Tabular Figure + Inline Sparkline (hidden if < 3 periods) */}
+              {/* Middle Row: Tabular Figure + Inline Sparkline */}
               <div className="flex items-end justify-between gap-2">
                 <div
                   title={String(kpi.formattedValue)}
-                  className="text-2xl font-bold font-mono tabular-nums text-[var(--text-primary)] break-words"
+                  className="text-lg font-bold font-mono tabular-nums text-[var(--text-primary)] break-words leading-none"
                 >
                   {kpi.formattedValue}
                 </div>
@@ -1481,7 +1509,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
                 {hasSparkline && (
                   <svg
                     viewBox="0 0 84 26"
-                    className="w-20 h-6 shrink-0 overflow-visible"
+                    className="w-16 h-5 shrink-0 overflow-visible"
                     data-testid={`vip-kpi-sparkline-${kpi.id}`}
                     aria-label={`${kpi.label} ${realSeries.length}-period trend sparkline`}
                   >
@@ -1503,10 +1531,10 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
                 )}
               </div>
 
-              {/* Progress to Target Bar (ONLY when a real target exists; otherwise show "Set a target" link) */}
+              {/* Progress to Target Bar */}
               {hasTarget && attainmentPct !== null && targetValue !== null ? (
                 <div
-                  className="space-y-1"
+                  className="space-y-0.5"
                   data-testid={`vip-kpi-target-progress-${kpi.id}`}
                   title={
                     unifiedEval.targetSource === 'pack'
@@ -1516,7 +1544,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
                         ).toLowerCase()} (${formatKpiMetric(targetValue, kpi.unit)})`
                   }
                 >
-                  <div className="flex items-center justify-between gap-1.5 text-[10px] text-[var(--text-secondary)]">
+                  <div className="flex items-center justify-between gap-1 text-[10px] text-[var(--text-secondary)]">
                     <span
                       data-testid={`vip-kpi-target-source-${kpi.id}`}
                       className={
@@ -1552,7 +1580,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
                         : ''}
                     </span>
                   </div>
-                  <div className="w-full h-1.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                  <div className="w-full h-1 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
                     <div
                       className="h-full rounded-full transition-all"
                       style={{
@@ -1563,7 +1591,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
                   </div>
                 </div>
               ) : (
-                <div className="flex items-center justify-between text-[11px] pt-0.5">
+                <div className="flex items-center justify-between text-[10px]">
                   <span className="text-[var(--text-secondary)]">No target set</span>
                   <button
                     type="button"
@@ -1572,7 +1600,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
                       e.stopPropagation();
                       setSelectedKpiId(kpi.id);
                     }}
-                    className="text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                    className="text-[10px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
                   >
                     Set a target
                   </button>
@@ -1580,7 +1608,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
               )}
 
               {/* Footer: Change vs Comparison Period + Formula / Inspect Badge */}
-              <div className="flex items-center justify-between text-xs pt-1.5 border-t border-[var(--border-subtle)]/60 gap-2">
+              <div className="flex items-center justify-between text-[11px] pt-1 border-t border-[var(--border-subtle)]/60 gap-1.5">
                 {deltaEv.hasDelta ? (
                   <span
                     className="font-semibold flex items-center gap-1 font-mono tabular-nums"
@@ -1598,7 +1626,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
                   </span>
                 ) : (
                   <span
-                    className="text-[11px] text-[var(--text-secondary)]"
+                    className="text-[10px] text-[var(--text-secondary)]"
                     data-testid={`vip-kpi-dir-arrow-${kpi.id}`}
                   >
                     {comparisonMode === 'target'
@@ -1609,7 +1637,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
                   </span>
                 )}
                 <span
-                  className="text-[11px] text-[var(--text-secondary)] hover:text-[var(--accent)] inline-flex items-center gap-1 shrink-0"
+                  className="text-[10px] text-[var(--text-secondary)] hover:text-[var(--accent)] inline-flex items-center gap-1 shrink-0"
                   title={formulaTooltip}
                   data-testid={`vip-kpi-formula-tooltip-${kpi.id}`}
                 >
@@ -1622,12 +1650,12 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
         })}
       </div>
 
-      {/* SECTION 1: PLAIN-LANGUAGE STORY LINE + AUTO-GENERATED 5-LINE SUMMARY */}
+      {/* SECTION 1: PLAIN-LANGUAGE STORY LINE + AUTO-GENERATED 5-LINE SUMMARY (Compact above-the-fold narrative for Story B1) */}
       <div
         ref={(el) => {
           sectionRefs.current[1] = el;
         }}
-        className={`rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 space-y-2.5 transition-all duration-200 ${
+        className={`rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-card)] p-2 space-y-1 transition-all duration-200 ${
           isPresentationMode && presentationSection === 1
             ? 'ring-2 ring-[var(--accent)]'
             : ''
@@ -1635,36 +1663,35 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
         data-testid="vip-five-line-summary"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-[var(--accent)]" />
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
             <h3
               title="Boardroom Story Line & 5-Line Executive Summary"
-              className="text-sm font-semibold text-[var(--text-primary)]"
+              className="text-xs font-semibold text-[var(--text-primary)] shrink-0"
             >
-              Boardroom Story Line &amp; 5-Line Executive Summary
+              Boardroom Story Line:
             </h3>
+            <p
+              title={narrative.headline}
+              className="text-xs font-medium text-[var(--text-primary)] truncate min-w-0"
+            >
+              {narrative.headline}
+            </p>
           </div>
           <span
             title={`Live synthesis from ${filteredRows.length} records`}
-            className="text-[11px] text-[var(--text-secondary)]"
+            className="text-[10px] text-[var(--text-secondary)] shrink-0"
           >
             Live synthesis from {filteredRows.length} records
           </span>
         </div>
 
-        <p
-          title={narrative.headline}
-          className="text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-elevated)] rounded-lg px-3 py-2 border border-[var(--border-subtle)] break-words"
-        >
-          {narrative.headline}
-        </p>
-
-        <div className="grid grid-cols-1 md:grid-cols-5 gap-2 text-xs items-stretch">
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-1.5 text-[11px] items-stretch">
           {narrative.fiveLineSummary.map((line, idx) => (
             <div
               key={idx}
               title={line}
-              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 p-2.5 text-[var(--text-secondary)] leading-relaxed break-words flex flex-col justify-between"
+              className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 px-2 py-1 text-[var(--text-secondary)] leading-tight line-clamp-2 break-words"
             >
               {line}
             </div>
@@ -1672,18 +1699,19 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
         </div>
       </div>
 
-      {/* SECTION 2: 12-COLUMN GLASS GRID — HEADLINE CHART (8 cols) + TARGET GAUGE & TOP 5 RANKING (4 cols) */}
+      {/* SECTION 2: 12-COLUMN GLASS GRID — 3 VISUALS ABOVE THE FOLD (Headline Chart 6 cols + Target Gauge 3 cols + Top 5 Leaders 3 cols) */}
       <div
         ref={(el) => {
           sectionRefs.current[2] = el;
         }}
-        className={`grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch rounded-xl transition-all duration-200 ${
+        className={`grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch rounded-[var(--radius-lg)] transition-all duration-200 ${
           isPresentationMode && presentationSection === 2
             ? 'ring-2 ring-[var(--accent)] p-2'
             : ''
         }`}
+        data-testid="vip-above-fold-charts-row"
       >
-        <div className="lg:col-span-8 flex flex-col">
+        <div className="lg:col-span-6 flex flex-col">
           <ChartStudioVisual
             visualType={activeLayout.headlineVisual}
             rows={filteredRows}
@@ -1691,7 +1719,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
             metricCol={primaryMetricCol}
             secondaryMetricCol={secondaryMetricCol}
             title={`${activePack.name}: ${humanizeColumnLabel(primaryMetricCol, 'sentence')} by ${humanizeColumnLabel(categoryCol, 'lower')}`}
-            height={360}
+            height={195}
             visualCalc={visualCalc}
             selectedCategory={crossFilterCategory}
             onCategorySelect={(cat) =>
@@ -1701,7 +1729,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
           />
         </div>
 
-        <div className="lg:col-span-4 flex flex-col justify-between gap-4">
+        <div className="lg:col-span-3 flex flex-col">
           {/* Target Radial Gauge (shares exact status, direction, and real target with primary Hero KPI card) */}
           <ChartStudioVisual
             visualType="gauge"
@@ -1719,29 +1747,31 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
               }
             }}
             title={`${humanizeColumnLabel(primaryMetricCol, 'sentence')} target gauge`}
-            height={160}
+            height={175}
           />
+        </div>
 
+        <div className="lg:col-span-3 flex flex-col">
           {/* Top 5 Ranking Card */}
           <div
-            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 space-y-2.5 flex-1 flex flex-col justify-between"
+            className="rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3 space-y-1.5 flex-1 flex flex-col justify-between"
             data-testid="vip-top5-ranking-card"
           >
             <div className="flex items-center justify-between gap-2">
               <h3
                 title={`Top 5 ${humanizeColumnLabel(categoryCol, 'lower')} leaders (raw column: ${categoryCol})`}
-                className="text-sm font-semibold text-[var(--text-primary)] break-words"
+                className="text-xs font-semibold text-[var(--text-primary)] break-words"
               >
                 Top 5 {humanizeColumnLabel(categoryCol, 'lower')} leaders
               </h3>
               <span
                 title="Click any row to filter the board"
-                className="text-[11px] text-[var(--text-secondary)] shrink-0"
+                className="text-[10px] text-[var(--text-secondary)] shrink-0"
               >
-                Click to filter
+                Filter
               </span>
             </div>
-            <div className="space-y-2" role="list">
+            <div className="space-y-1" role="list">
               {top5Rankings.map((item) => (
                 <div
                   key={item.label}
@@ -1752,13 +1782,13 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
                       prev === item.label ? null : item.label
                     )
                   }
-                  className={`w-full text-left rounded-lg p-2 border transition-colors text-xs cursor-pointer ${
+                  className={`w-full text-left rounded-[var(--radius-sm)] px-2 py-1 border transition-colors text-[11px] cursor-pointer ${
                     crossFilterCategory === item.label
                       ? 'border-[var(--accent)] bg-[var(--accent)]/10'
                       : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/50 hover:border-[var(--accent)]'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 mb-1">
+                  <div className="flex items-center justify-between gap-1.5 mb-0.5">
                     <span
                       title={`#${item.rank} ${item.label}`}
                       className="font-medium text-[var(--text-primary)] break-words"
@@ -1772,7 +1802,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
                       {item.value.toLocaleString()} ({item.sharePct.toFixed(1)}%)
                     </span>
                   </div>
-                  <div className="w-full h-1.5 rounded-full bg-[var(--bg-card)] overflow-hidden">
+                  <div className="w-full h-1 rounded-full bg-[var(--bg-card)] overflow-hidden">
                     <div
                       className="h-full rounded-full bg-[var(--chart-1)]"
                       style={{ width: `${Math.min(100, item.sharePct)}%` }}
@@ -1846,9 +1876,13 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
             : ''
         }`}
       >
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
           {shouldShowGeo && (
-            <div className="lg:col-span-7 flex flex-col">
+            <div
+              className={`${
+                filteredRows.length < 30 ? 'lg:col-span-12' : 'lg:col-span-7'
+              } flex flex-col`}
+            >
               <ChartStudioVisual
                 visualType="map_choropleth"
                 rows={geoData.rows}
@@ -1856,7 +1890,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
                 metricCol={primaryMetricCol}
                 geoScope={geoScope}
                 title={`${activePack.name} geography breakdown (${humanizeColumnLabel(primaryMetricCol, 'lower')})`}
-                height={320}
+                height={300}
                 selectedCategory={crossFilterCategory}
                 onCategorySelect={(regionName) =>
                   setCrossFilterCategory((prev) => (prev === regionName ? null : regionName))
@@ -1867,7 +1901,9 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
 
           <div
             className={`${
-              shouldShowGeo ? 'lg:col-span-5' : 'lg:col-span-12'
+              shouldShowGeo && filteredRows.length >= 30
+                ? 'lg:col-span-5'
+                : 'lg:col-span-12'
             } flex flex-col self-start h-auto`}
           >
             <ChartStudioVisual
@@ -1876,7 +1912,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
               categoryCol={categoryCol}
               metricCol={primaryMetricCol}
               title={`Key influencers driving ${humanizeColumnLabel(primaryMetricCol, 'lower')}`}
-              height={320}
+              height={300}
             />
           </div>
         </div>
