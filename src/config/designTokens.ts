@@ -202,7 +202,9 @@ export const DESIGN_TOKENS = {
       '--space-5': '1.5rem',
       '--space-6': '2rem',
       '--space-7': '3rem',
+      '--space-8': '4rem',
     },
+    spacing8ptPx: [4, 8, 16, 24, 32, 48, 64] as const,
     typography: {
       '--type-xs': '0.75rem',
       '--type-sm': '0.875rem',
@@ -226,16 +228,29 @@ export const DESIGN_TOKENS = {
         '--elevation-2': '0 6px 18px -4px rgba(15, 23, 42, 0.08)',
       },
     },
+    grid: {
+      '--grid-columns': '12',
+      '--grid-gutter': '1.5rem',
+      '--content-max-width': '1440px',
+    },
     iconStyle: {
       library: 'lucide-react',
-      strokeWidth: 2,
+      strokeWidth: 1.75,
     },
+  },
+  pageAnatomy: {
+    sections: ['header', 'sticky-slicer-bar', 'content-grid-12', 'source-footer'] as const,
+    maxContentWidthPx: 1440,
+    gridColumns: 12,
+    gutterPx: 24,
   },
   printLayout: {
     format: 'a4' as const,
     marginMm: 20,
     minBodyPt: 11,
     minContrastRatio: 4.5,
+    paperBackground: '#FFFFFF',
+    inkColor: '#0F172A',
   },
 } as const;
 

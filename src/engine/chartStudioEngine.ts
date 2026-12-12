@@ -17,7 +17,9 @@ export type ChartStudioVisualType =
   | 'column'
   | 'clustered_bar'
   | 'stacked_bar'
+  | 'stacked_bar_100'
   | 'combo'
+  | 'pareto'
   // B2 Trend
   | 'line'
   | 'area'
@@ -38,6 +40,10 @@ export type ChartStudioVisualType =
   | 'box_plot'
   | 'histogram'
   | 'heatmap'
+  | 'heatmap_correlation'
+  | 'heatmap_cohort'
+  | 'heatmap_calendar'
+  | 'heatmap_time'
   // B5 Time plan
   | 'gantt'
   // B6 Tables
@@ -931,3 +937,717 @@ export function parsePowerBiThemeJson(jsonString: string): {
     };
   }
 }
+
+/* ============================================================================
+ * PHASE A: ADVANCED VISUAL ENGINES (Histogram, Pareto, Box Plot, Correlation,
+ * Cohort Retention, Calendar/Time Heatmap, and Smart Insights Recommender)
+ * ============================================================================ */
+
+function parseCleanNumber(v: unknown): number | null {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  if (v === null || v === undefined || v === '') return null;
+  const cleaned = String(v).replace(/[^0-9.-]/g, '');
+  if (!cleaned || cleaned === '-' || cleaned === '.') return null;
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : null;
+}
+
+export interface HistogramBin {
+  label: string;
+  start: number;
+  end: number;
+  count: number;
+  pct: number;
+}
+
+export interface HistogramResult {
+  bins: HistogramBin[];
+  min: number;
+  max: number;
+  mean: number;
+  median: number;
+  sampleCount: number;
+}
+
+/**
+ * Computes true numeric frequency bins using Sturges' rule over raw numeric values.
+ */
+export function computeHistogramBins(values: number[], maxBins = 12): HistogramResult {
+  const clean = values.filter((v) => Number.isFinite(v));
+  const n = clean.length;
+  if (n === 0) {
+    return { bins: [], min: 0, max: 0, mean: 0, median: 0, sampleCount: 0 };
+  }
+  const sorted = [...clean].sort((a, b) => a - b);
+  const min = sorted[0];
+  const max = sorted[n - 1];
+  const mean = clean.reduce((a, b) => a + b, 0) / n;
+  const median =
+    n % 2 === 1 ? sorted[Math.floor(n / 2)] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2;
+
+  const fmtEdge = (x: number) =>
+    Math.abs(x) >= 1_000_000
+      ? `${(x / 1_000_000).toFixed(1)}M`
+      : Math.abs(x) >= 1_000
+      ? `${(x / 1_000).toFixed(1)}K`
+      : Number.isInteger(x)
+      ? String(x)
+      : x.toFixed(1);
+
+  if (Math.abs(max - min) < 1e-9) {
+    return {
+      bins: [
+        {
+          label: fmtEdge(min),
+          start: min,
+          end: max,
+          count: n,
+          pct: 100,
+        },
+      ],
+      min,
+      max,
+      mean,
+      median,
+      sampleCount: n,
+    };
+  }
+
+  const sturges = Math.ceil(Math.log2(n) + 1);
+  const binCount = Math.max(4, Math.min(maxBins, sturges));
+  const step = (max - min) / binCount;
+  const counts = new Array<number>(binCount).fill(0);
+
+  for (const v of sorted) {
+    const idx = Math.min(binCount - 1, Math.floor((v - min) / step));
+    counts[idx] += 1;
+  }
+
+  const bins: HistogramBin[] = counts.map((count, i) => {
+    const start = min + i * step;
+    const end = i === binCount - 1 ? max : min + (i + 1) * step;
+    return {
+      label: `${fmtEdge(start)}–${fmtEdge(end)}`,
+      start: Number(start.toFixed(2)),
+      end: Number(end.toFixed(2)),
+      count,
+      pct: Number(((count / n) * 100).toFixed(1)),
+    };
+  });
+
+  return {
+    bins,
+    min: Number(min.toFixed(2)),
+    max: Number(max.toFixed(2)),
+    mean: Number(mean.toFixed(2)),
+    median: Number(median.toFixed(2)),
+    sampleCount: n,
+  };
+}
+
+export interface ParetoPoint {
+  category: string;
+  value: number;
+  sharePct: number;
+  cumulativePct: number;
+  isVitalFew: boolean;
+}
+
+export interface ParetoResult {
+  points: ParetoPoint[];
+  total: number;
+  vitalFewCount: number;
+  vitalFewSharePct: number;
+}
+
+/**
+ * Sorts categories descending by value and computes cumulative % and 80/20 vital-few cutoff.
+ */
+export function computeParetoSeries(
+  points: Array<{ category: string; value: number }>,
+  thresholdPct = 80
+): ParetoResult {
+  const positive = points
+    .map((p) => ({ category: p.category, value: Math.max(0, Number.isFinite(p.value) ? p.value : 0) }))
+    .filter((p) => p.value > 0)
+    .sort((a, b) => b.value - a.value);
+
+  const total = positive.reduce((acc, p) => acc + p.value, 0);
+  if (positive.length === 0 || total <= 0) {
+    return { points: [], total: 0, vitalFewCount: 0, vitalFewSharePct: 0 };
+  }
+
+  let running = 0;
+  let crossed = false;
+  const out: ParetoPoint[] = positive.map((p) => {
+    const prevCum = (running / total) * 100;
+    running += p.value;
+    const cumulativePct = Math.min(100, (running / total) * 100);
+    const sharePct = (p.value / total) * 100;
+    const isVitalFew = !crossed;
+    if (cumulativePct >= thresholdPct || prevCum >= thresholdPct) {
+      crossed = true;
+    }
+    return {
+      category: p.category,
+      value: p.value,
+      sharePct: Number(sharePct.toFixed(1)),
+      cumulativePct: Number(cumulativePct.toFixed(1)),
+      isVitalFew,
+    };
+  });
+
+  const vitalFew = out.filter((p) => p.isVitalFew);
+  const vitalFewSharePct = vitalFew.length > 0 ? vitalFew[vitalFew.length - 1].cumulativePct : 0;
+
+  return {
+    points: out,
+    total,
+    vitalFewCount: vitalFew.length,
+    vitalFewSharePct,
+  };
+}
+
+export interface BoxPlotGroupStat {
+  category: string;
+  count: number;
+  min: number;
+  q1: number;
+  median: number;
+  q3: number;
+  max: number;
+  whiskerLow: number;
+  whiskerHigh: number;
+  outliers: number[];
+}
+
+/**
+ * Computes true Tukey box-and-whisker quartiles (min, Q1, median, Q3, max, 1.5*IQR outliers).
+ */
+export function computeBoxPlotStats(
+  groups: Array<{ category: string; values: number[] }>
+): BoxPlotGroupStat[] {
+  const percentile = (sorted: number[], p: number) => {
+    if (sorted.length === 0) return 0;
+    const pos = p * (sorted.length - 1);
+    const lo = Math.floor(pos);
+    const hi = Math.ceil(pos);
+    if (lo === hi) return sorted[lo];
+    return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+  };
+
+  return groups
+    .map((g) => {
+      const sorted = g.values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+      if (sorted.length === 0) return null;
+      const q1 = percentile(sorted, 0.25);
+      const median = percentile(sorted, 0.5);
+      const q3 = percentile(sorted, 0.75);
+      const iqr = q3 - q1;
+      const lowerFence = q1 - 1.5 * iqr;
+      const upperFence = q3 + 1.5 * iqr;
+      const inliers = sorted.filter((v) => v >= lowerFence && v <= upperFence);
+      const outliers = sorted.filter((v) => v < lowerFence || v > upperFence);
+      const whiskerLow = inliers.length > 0 ? inliers[0] : sorted[0];
+      const whiskerHigh = inliers.length > 0 ? inliers[inliers.length - 1] : sorted[sorted.length - 1];
+      return {
+        category: g.category,
+        count: sorted.length,
+        min: Number(sorted[0].toFixed(2)),
+        q1: Number(q1.toFixed(2)),
+        median: Number(median.toFixed(2)),
+        q3: Number(q3.toFixed(2)),
+        max: Number(sorted[sorted.length - 1].toFixed(2)),
+        whiskerLow: Number(whiskerLow.toFixed(2)),
+        whiskerHigh: Number(whiskerHigh.toFixed(2)),
+        outliers: outliers.slice(0, 8).map((v) => Number(v.toFixed(2))),
+      };
+    })
+    .filter((item): item is BoxPlotGroupStat => item !== null);
+}
+
+export interface CorrelationMatrixResult {
+  columns: string[];
+  matrix: number[][];
+  sampleCount: number;
+  strongestPair: { colA: string; colB: string; r: number } | null;
+}
+
+/**
+ * Computes a Pearson correlation (r) matrix across numeric columns.
+ */
+export function computeCorrelationMatrix(
+  rows: Record<string, any>[],
+  numericCols?: string[]
+): CorrelationMatrixResult {
+  if (!rows.length) {
+    return { columns: [], matrix: [], sampleCount: 0, strongestPair: null };
+  }
+
+  const allCols = Object.keys(rows[0] || {});
+  const candidateCols =
+    numericCols && numericCols.length >= 2
+      ? numericCols.slice(0, 8)
+      : allCols
+          .filter((c) => !/^(id|uuid|row_id|zip|postal|date)$/i.test(c))
+          .filter((c) => {
+            let valid = 0;
+            for (const r of rows.slice(0, 50)) {
+              if (parseCleanNumber(r[c]) !== null) valid += 1;
+            }
+            return valid >= Math.min(rows.length, 50) * 0.7;
+          })
+          .slice(0, 8);
+
+  if (candidateCols.length < 2) {
+    return { columns: candidateCols, matrix: [], sampleCount: rows.length, strongestPair: null };
+  }
+
+  const seriesByCol = candidateCols.map((col) => rows.map((r) => parseCleanNumber(r[col])));
+  const matrix: number[][] = [];
+  let strongestPair: { colA: string; colB: string; r: number } | null = null;
+
+  for (let i = 0; i < candidateCols.length; i++) {
+    const rowVals: number[] = [];
+    for (let j = 0; j < candidateCols.length; j++) {
+      if (i === j) {
+        rowVals.push(1);
+        continue;
+      }
+      const xs: number[] = [];
+      const ys: number[] = [];
+      for (let k = 0; k < rows.length; k++) {
+        const xv = seriesByCol[i][k];
+        const yv = seriesByCol[j][k];
+        if (xv !== null && yv !== null) {
+          xs.push(xv);
+          ys.push(yv);
+        }
+      }
+      const n = xs.length;
+      if (n < 3) {
+        rowVals.push(0);
+        continue;
+      }
+      const mx = xs.reduce((a, b) => a + b, 0) / n;
+      const my = ys.reduce((a, b) => a + b, 0) / n;
+      let num = 0;
+      let dx = 0;
+      let dy = 0;
+      for (let k = 0; k < n; k++) {
+        const a = xs[k] - mx;
+        const b = ys[k] - my;
+        num += a * b;
+        dx += a * a;
+        dy += b * b;
+      }
+      const denom = Math.sqrt(dx * dy);
+      const r = denom > 1e-12 ? Number((num / denom).toFixed(2)) : 0;
+      rowVals.push(r);
+      if (
+        j > i &&
+        (!strongestPair || Math.abs(r) > Math.abs(strongestPair.r))
+      ) {
+        strongestPair = { colA: candidateCols[i], colB: candidateCols[j], r };
+      }
+    }
+    matrix.push(rowVals);
+  }
+
+  return {
+    columns: candidateCols,
+    matrix,
+    sampleCount: rows.length,
+    strongestPair,
+  };
+}
+
+export interface CohortRetentionRow {
+  cohort: string;
+  size: number;
+  retentionPcts: Array<number | null>; // M0..M5
+}
+
+export interface CohortRetentionResult {
+  cohorts: CohortRetentionRow[];
+  periods: string[];
+  entityCol: string | null;
+  dateCol: string | null;
+  insufficientReason?: string;
+}
+
+/**
+ * Computes real M0..M5 retention by first-seen month (cohort) for each entity/customer.
+ * Never fabricates retention percentages if required columns are missing.
+ */
+export function computeCohortRetentionMatrix(
+  rows: Record<string, any>[],
+  dateCol?: string,
+  entityCol?: string
+): CohortRetentionResult {
+  const periods = ['M0', 'M1', 'M2', 'M3', 'M4', 'M5'];
+  if (!rows.length) {
+    return {
+      cohorts: [],
+      periods,
+      entityCol: null,
+      dateCol: null,
+      insufficientReason: 'Upload data with a date column and customer/account column to compute cohort retention.',
+    };
+  }
+
+  const cols = Object.keys(rows[0] || {});
+  const resolvedDateCol =
+    dateCol ||
+    cols.find((c) => /date|month|period|signup|order_date|created/i.test(c)) ||
+    null;
+  const resolvedEntityCol =
+    entityCol ||
+    cols.find((c) => /customer|client|account|user|member|store|rep|region|segment/i.test(c) && c !== resolvedDateCol) ||
+    cols.find((c) => c !== resolvedDateCol && typeof rows[0]?.[c] === 'string') ||
+    null;
+
+  if (!resolvedDateCol || !resolvedEntityCol) {
+    return {
+      cohorts: [],
+      periods,
+      entityCol: resolvedEntityCol,
+      dateCol: resolvedDateCol,
+      insufficientReason: 'Requires both a date column and a customer/entity column to compute retention cohorts.',
+    };
+  }
+
+  const parseYearMonth = (raw: unknown): number | null => {
+    const s = String(raw ?? '').trim();
+    const iso = s.match(/^(\d{4})-(\d{1,2})/);
+    if (iso) return Number(iso[1]) * 12 + (Number(iso[2]) - 1);
+    const d = Date.parse(s);
+    if (!Number.isNaN(d)) {
+      const dt = new Date(d);
+      return dt.getUTCFullYear() * 12 + dt.getUTCMonth();
+    }
+    return null;
+  };
+
+  const formatYM = (ym: number) => {
+    const yr = Math.floor(ym / 12);
+    const mo = ym % 12;
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return `${months[mo]} ${String(yr).slice(-2)}`;
+  };
+
+  const entityMonths = new Map<string, Set<number>>();
+  let maxObservedYM = -Infinity;
+
+  for (const r of rows) {
+    const ym = parseYearMonth(r[resolvedDateCol]);
+    const ent = String(r[resolvedEntityCol] ?? '').trim();
+    if (ym === null || !ent) continue;
+    if (ym > maxObservedYM) maxObservedYM = ym;
+    const set = entityMonths.get(ent) || new Set<number>();
+    set.add(ym);
+    entityMonths.set(ent, set);
+  }
+
+  if (entityMonths.size === 0 || !Number.isFinite(maxObservedYM)) {
+    return {
+      cohorts: [],
+      periods,
+      entityCol: resolvedEntityCol,
+      dateCol: resolvedDateCol,
+      insufficientReason: `No valid date values found in "${resolvedDateCol}" for cohort grouping.`,
+    };
+  }
+
+  const cohortMembers = new Map<number, string[]>();
+  for (const [ent, monthSet] of entityMonths.entries()) {
+    const firstMonth = Math.min(...Array.from(monthSet));
+    const list = cohortMembers.get(firstMonth) || [];
+    list.push(ent);
+    cohortMembers.set(firstMonth, list);
+  }
+
+  const sortedCohortYMs = Array.from(cohortMembers.keys()).sort((a, b) => a - b).slice(-6);
+  const cohorts: CohortRetentionRow[] = sortedCohortYMs.map((cohortYM) => {
+    const members = cohortMembers.get(cohortYM) || [];
+    const size = members.length;
+    const retentionPcts = periods.map((_, offset) => {
+      const targetYM = cohortYM + offset;
+      if (targetYM > maxObservedYM) return null;
+      if (offset === 0) return 100;
+      const activeCount = members.filter((m) => entityMonths.get(m)?.has(targetYM)).length;
+      return Number(((activeCount / Math.max(1, size)) * 100).toFixed(0));
+    });
+    return {
+      cohort: formatYM(cohortYM),
+      size,
+      retentionPcts,
+    };
+  });
+
+  return {
+    cohorts,
+    periods,
+    entityCol: resolvedEntityCol,
+    dateCol: resolvedDateCol,
+  };
+}
+
+export interface HeatmapGridResult {
+  rowLabels: string[];
+  colLabels: string[];
+  values: Array<Array<number | null>>;
+  min: number;
+  max: number;
+  mode: 'calendar' | 'time';
+  insufficientReason?: string;
+}
+
+/**
+ * Computes a Calendar (Month x Week-of-Month) or Time (Day-of-Week x Period/Hour) heatmap matrix.
+ */
+export function computeCalendarOrTimeHeatmap(
+  rows: Record<string, any>[],
+  dateCol: string,
+  metricCol: string,
+  mode: 'calendar' | 'time'
+): HeatmapGridResult {
+  const empty: HeatmapGridResult = {
+    rowLabels: [],
+    colLabels: [],
+    values: [],
+    min: 0,
+    max: 0,
+    mode,
+  };
+  if (!rows.length || !dateCol || !metricCol) {
+    return {
+      ...empty,
+      insufficientReason: 'Add a date/timestamp column and numeric metric to display a calendar or time heatmap.',
+    };
+  }
+
+  const parsed: Array<{ dt: Date; val: number; hasTime: boolean }> = [];
+  for (const r of rows) {
+    const raw = String(r[dateCol] ?? '').trim();
+    const val = parseCleanNumber(r[metricCol]);
+    if (!raw || val === null) continue;
+    const ms = Date.parse(raw);
+    if (Number.isNaN(ms)) continue;
+    parsed.push({
+      dt: new Date(ms),
+      val,
+      hasTime: /\d{1,2}:\d{2}/.test(raw),
+    });
+  }
+
+  if (parsed.length === 0) {
+    return {
+      ...empty,
+      insufficientReason: `Column "${dateCol}" does not contain parseable dates for a ${mode} heatmap.`,
+    };
+  }
+
+  const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  if (mode === 'calendar') {
+    // Rows = unique Year-Months (up to 6), Cols = W1..W5 (week of month)
+    const monthKeys = Array.from(
+      new Set(parsed.map((p) => `${p.dt.getUTCFullYear()}-${String(p.dt.getUTCMonth() + 1).padStart(2, '0')}`))
+    )
+      .sort()
+      .slice(-6);
+    const colLabels = ['Wk 1', 'Wk 2', 'Wk 3', 'Wk 4', 'Wk 5'];
+    const rowLabels = monthKeys.map((k) => {
+      const [y, m] = k.split('-').map(Number);
+      return `${monthNames[(m - 1) % 12]} '${String(y).slice(-2)}`;
+    });
+
+    const sums: Array<Array<number | null>> = monthKeys.map(() => colLabels.map(() => null));
+    for (const p of parsed) {
+      const mk = `${p.dt.getUTCFullYear()}-${String(p.dt.getUTCMonth() + 1).padStart(2, '0')}`;
+      const rIdx = monthKeys.indexOf(mk);
+      if (rIdx < 0) continue;
+      const wkIdx = Math.min(4, Math.floor((p.dt.getUTCDate() - 1) / 7));
+      sums[rIdx][wkIdx] = (sums[rIdx][wkIdx] ?? 0) + p.val;
+    }
+
+    const flat = sums.flat().filter((v): v is number => v !== null);
+    return {
+      rowLabels,
+      colLabels,
+      values: sums,
+      min: flat.length ? Math.min(...flat) : 0,
+      max: flat.length ? Math.max(...flat) : 0,
+      mode,
+    };
+  }
+
+  // mode === 'time': Day-of-Week x Hour-block (if timestamps have time) OR Day-of-Week x Quarter
+  const hasAnyTime = parsed.some((p) => p.hasTime);
+  const colLabels = hasAnyTime
+    ? ['00–03', '04–07', '08–11', '12–15', '16–19', '20–23']
+    : ['Q1', 'Q2', 'Q3', 'Q4'];
+  const sums: Array<Array<number | null>> = dayNames.map(() => colLabels.map(() => null));
+
+  for (const p of parsed) {
+    const jsDay = p.dt.getUTCDay(); // 0=Sun..6=Sat
+    const rIdx = jsDay === 0 ? 6 : jsDay - 1;
+    const cIdx = hasAnyTime
+      ? Math.min(5, Math.floor(p.dt.getUTCHours() / 4))
+      : Math.min(3, Math.floor(p.dt.getUTCMonth() / 3));
+    sums[rIdx][cIdx] = (sums[rIdx][cIdx] ?? 0) + p.val;
+  }
+
+  const flat = sums.flat().filter((v): v is number => v !== null);
+  return {
+    rowLabels: dayNames,
+    colLabels,
+    values: sums,
+    min: flat.length ? Math.min(...flat) : 0,
+    max: flat.length ? Math.max(...flat) : 0,
+    mode,
+  };
+}
+
+export interface SmartInsightsVisualSuggestion {
+  visualType: ChartStudioVisualType;
+  label: string;
+  reason: string;
+  alternatives: Array<{ visualType: ChartStudioVisualType; label: string }>;
+}
+
+/**
+ * Smart Insights visual suggester: inspects selected columns' types & cardinality
+ * and proposes the clearest chart with a plain-language reason.
+ */
+export function recommendVisualForColumns(
+  columns: Array<{ name: string; dataType: string; distinctCount?: number }>,
+  selectedCols: string[]
+): SmartInsightsVisualSuggestion {
+  const picked = columns.filter((c) => selectedCols.includes(c.name));
+  const dates = picked.filter((c) => c.dataType === 'date' || /date|month|period|year|quarter|week/i.test(c.name));
+  const geos = picked.filter((c) => /country|state|province|region|city|territory|lat|lon|zip/i.test(c.name));
+  const nums = picked.filter((c) => c.dataType === 'number' && !dates.includes(c));
+  const cats = picked.filter((c) => c.dataType !== 'number' && !dates.includes(c));
+
+  if (geos.length >= 1 && nums.length >= 1) {
+    return {
+      visualType: 'map_choropleth',
+      label: 'Filled Region Map',
+      reason: `You selected geographic field "${geos[0].name}" with "${nums[0].name}" — a map reveals regional concentration immediately.`,
+      alternatives: [
+        { visualType: 'map_bubble', label: 'Bubble Map' },
+        { visualType: 'bar', label: 'Ranked Bar' },
+      ],
+    };
+  }
+
+  if (dates.length >= 1 && nums.length >= 2) {
+    return {
+      visualType: 'combo',
+      label: 'Dual-Axis Combo',
+      reason: `Comparing two metrics (${nums[0].name} and ${nums[1].name}) across "${dates[0].name}" works best as bars + line on dual axes.`,
+      alternatives: [
+        { visualType: 'line', label: 'Trend Line' },
+        { visualType: 'area_stacked', label: 'Stacked Area' },
+      ],
+    };
+  }
+
+  if (dates.length >= 1 && nums.length === 1) {
+    return {
+      visualType: 'line',
+      label: 'Line Trend',
+      reason: `"${nums[0].name}" over "${dates[0].name}" is a time series — a continuous line highlights momentum and inflection points.`,
+      alternatives: [
+        { visualType: 'waterfall', label: 'Waterfall Bridge' },
+        { visualType: 'heatmap_calendar', label: 'Calendar Heatmap' },
+      ],
+    };
+  }
+
+  if (nums.length >= 3 && cats.length === 0) {
+    return {
+      visualType: 'heatmap_correlation',
+      label: 'Correlation Heatmap',
+      reason: `With ${nums.length} numeric metrics selected, a correlation heatmap surfaces which variables move together (without implying causation).`,
+      alternatives: [
+        { visualType: 'scatter', label: 'Scatter Plot' },
+        { visualType: 'bubble', label: 'Bubble Chart' },
+      ],
+    };
+  }
+
+  if (nums.length === 2 && cats.length === 0) {
+    return {
+      visualType: 'scatter',
+      label: 'Scatter Plot',
+      reason: `Two numeric metrics (${nums[0].name} vs ${nums[1].name}) are best inspected on a scatter plot to spot clusters and outliers.`,
+      alternatives: [
+        { visualType: 'heatmap_correlation', label: 'Correlation Heatmap' },
+        { visualType: 'bubble', label: 'Bubble Chart' },
+      ],
+    };
+  }
+
+  if (nums.length === 1 && cats.length === 0) {
+    return {
+      visualType: 'histogram',
+      label: 'Distribution Histogram',
+      reason: `A single numeric field ("${nums[0].name}") is clearest as a frequency histogram showing spread, median, and skew.`,
+      alternatives: [
+        { visualType: 'box_plot', label: 'Box & Whisker' },
+        { visualType: 'gauge', label: 'Target Gauge' },
+      ],
+    };
+  }
+
+  if (cats.length >= 2 && nums.length >= 1) {
+    return {
+      visualType: 'sankey',
+      label: 'Sankey Flow',
+      reason: `Two dimensions ("${cats[0].name}" → "${cats[1].name}") weighted by "${nums[0].name}" reveal flow concentration cleanly in a Sankey diagram.`,
+      alternatives: [
+        { visualType: 'stacked_bar_100', label: '100% Stacked Bar' },
+        { visualType: 'matrix', label: 'Stepped Matrix' },
+      ],
+    };
+  }
+
+  if (cats.length === 1 && nums.length >= 1) {
+    const distinct = cats[0].distinctCount ?? 6;
+    if (distinct >= 6) {
+      return {
+        visualType: 'pareto',
+        label: 'Pareto 80/20 Chart',
+        reason: `"${cats[0].name}" has ${distinct} groups — a Pareto chart ranks top contributors and highlights the vital few driving 80% of "${nums[0].name}".`,
+        alternatives: [
+          { visualType: 'bar', label: 'Horizontal Bar' },
+          { visualType: 'treemap', label: 'Treemap' },
+        ],
+      };
+    }
+    return {
+      visualType: 'bar',
+      label: 'Horizontal Bar',
+      reason: `Comparing "${nums[0].name}" across ${distinct} "${cats[0].name}" groups is fastest to scan with horizontal bars from a zero baseline.`,
+      alternatives: [
+        { visualType: 'donut', label: 'Donut Share' },
+        { visualType: 'pareto', label: 'Pareto 80/20' },
+      ],
+    };
+  }
+
+  return {
+    visualType: 'bar',
+    label: 'Ranked Bar Chart',
+    reason: 'Pick a category or date column plus a numeric metric to tailor the visual recommendation.',
+    alternatives: [
+      { visualType: 'line', label: 'Trend Line' },
+      { visualType: 'table_enhanced', label: 'Data Table' },
+    ],
+  };
+}
+

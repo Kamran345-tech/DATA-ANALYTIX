@@ -40,6 +40,7 @@ export const SlideDeckPreviewPanel: React.FC = () => {
     qualityReport,
     customVisuals,
     themeMode,
+    activeFilterSummary,
   } = usePlatform();
   const { addToast } = useToast();
   const flags = loadFeatureFlags();
@@ -91,6 +92,7 @@ export const SlideDeckPreviewPanel: React.FC = () => {
       qualityReport,
       customVisuals,
       themeMode: themeMode === 'light' ? 'light' : 'dark',
+      activeFiltersSummary: activeFilterSummary || undefined,
     });
   }, [
     project?.name,
@@ -106,6 +108,7 @@ export const SlideDeckPreviewPanel: React.FC = () => {
     qualityReport,
     customVisuals,
     themeMode,
+    activeFilterSummary,
   ]);
 
   // Select 3 representative slides for the 3-Slide Storyboard:
@@ -147,6 +150,7 @@ export const SlideDeckPreviewPanel: React.FC = () => {
         qualityReport,
         customVisuals,
         themeMode: themeMode === 'light' ? 'light' : 'dark',
+        activeFiltersSummary: activeFilterSummary || undefined,
       });
 
       const dsSlug =

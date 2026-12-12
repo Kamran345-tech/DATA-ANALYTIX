@@ -36,6 +36,7 @@ import { DownloadMenu } from '../common/DownloadMenu';
 import { PagePurposeBar } from '../common/PagePurposeBar';
 import { SlideDeckPreviewPanel } from '../common/SlideDeckPreviewPanel';
 import { Tooltip } from '../common/Tooltip';
+import { PageAnatomyFooter } from '../common/PageShell';
 import { loadFeatureFlags } from '../../config/features';
 
 export const ReportsView: React.FC = () => {
@@ -57,7 +58,9 @@ export const ReportsView: React.FC = () => {
     reportHeadings, 
     updateReportHeading,
     setIsPresentationMode,
-    themeMode
+    themeMode,
+    liveConnection,
+    activeFilterSummary,
   } = usePlatform();
 
   const isLight = themeMode === 'light';
@@ -480,14 +483,14 @@ export const ReportsView: React.FC = () => {
 
       {/* Interactive Live Slicers Bar for Report View */}
       <div className="print:hidden">
-        <InteractiveSlicersBar />
+        <InteractiveSlicersBar sticky dashboardId="reports" />
       </div>
 
       {/* 16:9 Presentation Slide Deck Preview Studio (Phase 4) */}
       <SlideDeckPreviewPanel />
 
       {/* Printable Report Document */}
-      <div className="bg-card border border-subtle text-primary shadow-xl rounded-3xl p-8 sm:p-12 space-y-10 print:bg-white print:text-black print:border-none print:shadow-none print:p-0">
+      <div className="print-report-surface bg-card border border-subtle text-primary shadow-xl rounded-3xl p-8 sm:p-12 space-y-10 print:bg-white print:text-black print:border-none print:shadow-none print:p-0">
         {/* Document Header */}
         <div className="border-b border-subtle pb-8 flex flex-wrap items-start justify-between gap-6 print:border-gray-300">
           <div className="space-y-2 flex-1 min-w-[280px]">
@@ -1404,6 +1407,15 @@ export const ReportsView: React.FC = () => {
           </div>
         </div>
       )}
+
+      <PageAnatomyFooter
+        dataSource={project?.name || 'Active dataset'}
+        sourceKind={liveConnection?.isConnected ? 'live' : /telemetry|demo|sample/i.test(project?.name || '') ? 'sample' : 'uploaded'}
+        rowCount={cleanRows.length}
+        filteredRowCount={effectiveRows.length}
+        lastRefreshed={liveConnection?.lastSynced || project?.createdAt || null}
+        activeFilterSummary={activeFilterSummary || undefined}
+      />
     </div>
   );
 };

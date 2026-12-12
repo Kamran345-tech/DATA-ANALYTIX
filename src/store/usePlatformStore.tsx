@@ -178,6 +178,9 @@ export interface PlatformContextType {
   filters: GlobalFilterState;
   setFilters: React.Dispatch<React.SetStateAction<GlobalFilterState>>;
   filteredRows: Record<string, any>[];
+  activeFilterSummary: string;
+  saveDashboardSlicers: (dashboardId: string, state?: GlobalFilterState) => void;
+  restoreDashboardSlicers: (dashboardId: string) => boolean;
 
   // Pipeline processing
   isProcessing: boolean;
@@ -1474,6 +1477,114 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return result;
   }, [cleanRows, columns, filters]);
 
+  // Plain-language summary of active slicers for footers & PPTX/PDF exports
+  const activeFilterSummary = React.useMemo(() => {
+    const parts: string[] = [];
+    if (filters.slicers) {
+      for (const [col, vals] of Object.entries(filters.slicers)) {
+        if (Array.isArray(vals) && vals.length > 0) {
+          parts.push(`${col}: ${vals.slice(0, 3).join(', ')}${vals.length > 3 ? ` +${vals.length - 3}` : ''}`);
+        }
+      }
+    }
+    if (filters.selectedDimension && filters.selectedDimensionValue) {
+      parts.push(`${filters.selectedDimension}: ${filters.selectedDimensionValue}`);
+    }
+    if (filters.datePreset && filters.datePreset !== 'all') {
+      parts.push(
+        filters.dateRange.start || filters.dateRange.end
+          ? `Date: ${filters.dateRange.start || 'start'} to ${filters.dateRange.end || 'latest'}`
+          : `Date: ${filters.datePreset.toUpperCase()}`
+      );
+    }
+    if (filters.metricRange?.column) {
+      parts.push(
+        `${filters.metricRange.column}: ${filters.metricRange.min.toLocaleString()}–${filters.metricRange.max.toLocaleString()}`
+      );
+    }
+    if (filters.searchQuery?.trim()) {
+      parts.push(`Search: "${filters.searchQuery.trim()}"`);
+    }
+    return parts.join(' · ');
+  }, [filters]);
+
+  const saveDashboardSlicers = React.useCallback(
+    (dashboardId: string, stateToSave?: GlobalFilterState) => {
+      if (!dashboardId || typeof window === 'undefined') return;
+      try {
+        localStorage.setItem(
+          `dataanalytix_slicers_${dashboardId}`,
+          JSON.stringify(stateToSave || filters)
+        );
+      } catch {
+        // ignore storage quota errors
+      }
+    },
+    [filters]
+  );
+
+  const restoreDashboardSlicers = React.useCallback((dashboardId: string): boolean => {
+    if (!dashboardId || typeof window === 'undefined') return false;
+    try {
+      const raw = localStorage.getItem(`dataanalytix_slicers_${dashboardId}`);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        setFilters({
+          dateRange: parsed.dateRange || {},
+          selectedDimension: parsed.selectedDimension ?? null,
+          selectedDimensionValue: parsed.selectedDimensionValue ?? null,
+          searchQuery: typeof parsed.searchQuery === 'string' ? parsed.searchQuery : '',
+          slicers: parsed.slicers && typeof parsed.slicers === 'object' ? parsed.slicers : {},
+          metricRange: parsed.metricRange,
+          datePreset: parsed.datePreset || 'all',
+        });
+        return true;
+      }
+    } catch {
+      // ignore malformed saved state
+    }
+    return false;
+  }, []);
+
+  // Listen for VisualActionMenu custom events ("Add to report" and "Drill down")
+  useEffect(() => {
+    const handleAddVisual = (ev: Event) => {
+      const detail = (ev as CustomEvent).detail || {};
+      const title = String(detail.title || 'Custom Visual');
+      const rawType = String(detail.visualType || 'bar');
+      const allowedTypes = ['bar', 'line', 'area', 'pie', 'scatter', 'table', 'kpi', 'combo', 'treemap', 'funnel', 'waterfall'];
+      const mappedType = (allowedTypes.includes(rawType) ? rawType : 'bar') as VisualConfig['type'];
+      const id = `vis-report-${Date.now()}`;
+      addCustomVisual({
+        id,
+        title,
+        type: mappedType,
+        categoryField: String(detail.categoryCol || columns[0]?.name || 'category'),
+        valueField: String(detail.metricCol || columns[1]?.name || 'value'),
+        aggregation: 'sum',
+      });
+      toast.success(`Added "${title}" to Report & Dashboard Builder`);
+    };
+
+    const handleDrillThrough = (ev: Event) => {
+      const detail = (ev as CustomEvent).detail || {};
+      openDrillThrough({
+        title: String(detail.title || 'Visual Drill-Down'),
+        filterColumn: detail.filterColumn,
+        filterValue: detail.filterValue,
+        sourceContext: 'chart_bar',
+      });
+    };
+
+    window.addEventListener('dataanalytix:add-visual-to-report', handleAddVisual);
+    window.addEventListener('dataanalytix:drill-through', handleDrillThrough);
+    return () => {
+      window.removeEventListener('dataanalytix:add-visual-to-report', handleAddVisual);
+      window.removeEventListener('dataanalytix:drill-through', handleDrillThrough);
+    };
+  }, [columns, addCustomVisual, openDrillThrough]);
+
   return (
     <PlatformContext.Provider
       value={{
@@ -1527,6 +1638,9 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         filters,
         setFilters,
         filteredRows,
+        activeFilterSummary,
+        saveDashboardSlicers,
+        restoreDashboardSlicers,
         isProcessing,
         pipelineStep,
         error,

@@ -87,7 +87,7 @@
     --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-    /* Unified Spacing Scale (4 / 8 / 12 / 16 / 24 / 32 / 48px) */
+    /* Unified 8-pt Spacing Scale (4 / 8 / 12 / 16 / 24 / 32 / 48 / 64px) */
     --space-1: 0.25rem;
     --space-2: 0.5rem;
     --space-3: 0.75rem;
@@ -95,6 +95,12 @@
     --space-5: 1.5rem;
     --space-6: 2rem;
     --space-7: 3rem;
+    --space-8: 4rem;
+
+    /* 12-Column Content Grid & Max Content Width */
+    --grid-columns: 12;
+    --grid-gutter: 1.5rem;
+    --content-max-width: 1440px;
 
     /* Unified Type Scale (12 / 14 / 16 / 20 / 28 / 40px), 3 Radii (6 / 10 / 14px) & 2 Shadows */
     --type-xs: 0.75rem;
@@ -2306,6 +2312,91 @@ html[data-floating-layer-open] .glass-card:hover {
     animation: none !important;
   }
 }
+
+/* ========================================================================== */
+/* 19. VIP 12-COLUMN PAGE ANATOMY & PRINT-READY WHITE REPORT LAYOUT           */
+/* ========================================================================== */
+.vip-content-shell {
+  max-width: var(--content-max-width, 1440px);
+  margin-left: auto;
+  margin-right: auto;
+  width: 100%;
+}
+
+.vip-grid-12 {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--grid-gutter, 1.5rem);
+}
+
+.vip-sticky-filter-bar {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky, 10);
+  background-color: var(--bg-app);
+  padding-top: var(--space-1, 0.25rem);
+  padding-bottom: var(--space-2, 0.5rem);
+}
+
+@media print {
+  aside,
+  nav,
+  header,
+  .no-print,
+  .vip-sticky-filter-bar,
+  [data-testid="shared-filter-chip-bar"],
+  [data-testid="visual-action-menu-trigger"] {
+    display: none !important;
+  }
+
+  #main-content,
+  main,
+  .print-report-surface {
+    overflow: visible !important;
+    height: auto !important;
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #FFFFFF !important;
+    background-image: none !important;
+    color: #0F172A !important;
+    box-shadow: none !important;
+  }
+
+  .print-report-surface *,
+  main * {
+    color-adjust: exact !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .print-report-surface [class*="bg-"],
+  .print-report-surface section,
+  .print-report-surface article {
+    background-color: #FFFFFF !important;
+    background-image: none !important;
+    border-color: #CBD5E1 !important;
+    color: #0F172A !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-report-surface h1,
+  .print-report-surface h2,
+  .print-report-surface h3,
+  .print-report-surface h4,
+  .print-report-surface p,
+  .print-report-surface td,
+  .print-report-surface th {
+    color: #0F172A !important;
+  }
+
+  .print-report-surface svg text {
+    fill: #0F172A !important;
+  }
+}
+
 
 
 

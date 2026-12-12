@@ -45,6 +45,7 @@ import { InteractiveSlicersBar } from '../common/InteractiveSlicersBar';
 import { ModernEmptyState } from '../modern/ModernEmptyState';
 import { DownloadMenu } from '../common/DownloadMenu';
 import { PagePurposeBar } from '../common/PagePurposeBar';
+import { PageAnatomyFooter } from '../common/PageShell';
 import { safeMax } from '../../utils/mathUtils';
 import { 
   recommendChartsForFields, 
@@ -1198,7 +1199,7 @@ export const DashboardBuilderView: React.FC = () => {
 
       {/* Global Filters & Interactive Slicers for Cross-Filtering */}
       {!flags.unifiedTheme && !flags.depthUI && <GlobalFilterBar />}
-      <InteractiveSlicersBar />
+      <InteractiveSlicersBar sticky dashboardId="dashboard_builder" />
 
       {/* Chart Studio + 6 VIP Boardroom Layouts (Feature Flag: chartStudio) */}
       {flags.chartStudio && (
@@ -3348,6 +3349,14 @@ export const DashboardBuilderView: React.FC = () => {
           </div>
         );
       })()}
+
+      <PageAnatomyFooter
+        dataSource={project?.name || 'Active dataset'}
+        sourceKind={/telemetry|demo|sample/i.test(project?.name || '') ? 'sample' : 'uploaded'}
+        rowCount={cleanRows.length}
+        filteredRowCount={activeRows.length}
+        lastRefreshed={project?.createdAt || null}
+      />
     </div>
   );
 };

@@ -58,6 +58,7 @@ import { KpiCardEditorModal } from '../common/KpiCardEditorModal';
 import { Tooltip, notifyFloatingLayerOpened } from '../common/Tooltip';
 import { DownloadMenu } from '../common/DownloadMenu';
 import { PagePurposeBar } from '../common/PagePurposeBar';
+import { PageAnatomyFooter } from '../common/PageShell';
 import { buildSopFileName } from '../../config/designTokens';
 import {
   evaluateKpiDelta,
@@ -1159,7 +1160,7 @@ export const ExecutiveDashboard: React.FC = () => {
               </div>
 
               {/* Interactive Slicers Ribbon (Filters & Slicers) */}
-              <InteractiveSlicersBar className="w-full" />
+              <InteractiveSlicersBar className="w-full" sticky dashboardId="executive_dashboard" />
 
               {/* Navigation View Switcher (Executive Overview & Advanced Analyst Sub-Tabs) */}
               <div className="flex gap-1.5 pt-1 border-t border-subtle text-xs overflow-x-auto no-scrollbar">
@@ -4110,6 +4111,14 @@ export const ExecutiveDashboard: React.FC = () => {
           </div>
         </div>
       )}
+
+      <PageAnatomyFooter
+        dataSource={project?.name || 'Active dataset'}
+        sourceKind={/telemetry|demo|sample/i.test(project?.name || '') ? 'sample' : 'uploaded'}
+        rowCount={cleanRows.length}
+        filteredRowCount={filteredRows.length}
+        lastRefreshed={project?.createdAt || null}
+      />
     </div>
   );
 };

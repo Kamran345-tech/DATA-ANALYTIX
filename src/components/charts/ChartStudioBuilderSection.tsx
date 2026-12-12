@@ -18,7 +18,11 @@ import {
   Plus,
   Compass,
 } from 'lucide-react';
-import { ChartStudioVisualType, VisualCalculationType } from '../../engine/chartStudioEngine';
+import {
+  ChartStudioVisualType,
+  VisualCalculationType,
+  recommendVisualForColumns,
+} from '../../engine/chartStudioEngine';
 import { ChartStudioVisual } from './ChartStudioVisual';
 import { detectGeographicColumns } from './geo/geoMatcher';
 import {
@@ -40,20 +44,28 @@ const STUDIO_VISUAL_CATALOG: Array<{
   { id: 'column', label: 'Vertical Column', group: 'Compare' },
   { id: 'clustered_bar', label: 'Clustered Bar', group: 'Compare' },
   { id: 'stacked_bar', label: 'Stacked Bar', group: 'Compare' },
-  { id: 'combo', label: 'Combo (Bar + Line)', group: 'Compare' },
+  { id: 'stacked_bar_100', label: '100% Stacked Bar', group: 'Compare' },
+  { id: 'combo', label: 'Combo (Dual Axis)', group: 'Compare' },
+  { id: 'pareto', label: 'Pareto 80/20', group: 'Compare' },
   { id: 'line', label: 'Line + Forecast', group: 'Trend' },
   { id: 'area_stacked', label: 'Stacked Area', group: 'Trend' },
+  { id: 'ribbon', label: 'Rank Ribbon', group: 'Trend' },
   { id: 'waterfall', label: 'Waterfall Bridge', group: 'Trend' },
   { id: 'donut', label: 'Donut (Total in Center)', group: 'Part-to-Whole' },
   { id: 'treemap', label: 'Treemap', group: 'Part-to-Whole' },
   { id: 'funnel', label: 'Conversion Funnel', group: 'Part-to-Whole' },
   { id: 'sankey', label: 'Sankey Flow', group: 'Part-to-Whole' },
   { id: 'scatter', label: 'Scatter Plot', group: 'Distribution' },
+  { id: 'bubble', label: 'Bubble Chart', group: 'Distribution' },
+  { id: 'histogram', label: 'Histogram', group: 'Distribution' },
   { id: 'box_plot', label: 'Box & Whisker Plot', group: 'Distribution' },
   { id: 'dot_plot', label: 'Dot Plot', group: 'Distribution' },
-  { id: 'heatmap', label: 'Heatmap Matrix', group: 'Distribution' },
+  { id: 'heatmap_correlation', label: 'Correlation Heatmap', group: 'Distribution' },
+  { id: 'heatmap_cohort', label: 'Cohort Heatmap', group: 'Distribution' },
+  { id: 'heatmap_calendar', label: 'Calendar Heatmap', group: 'Distribution' },
+  { id: 'heatmap_time', label: 'Time Heatmap', group: 'Distribution' },
   { id: 'gantt', label: 'Gantt Schedule', group: 'Time Plan' },
-  { id: 'table_enhanced', label: 'Data-Bar Table', group: 'Tables' },
+  { id: 'table_enhanced', label: 'Data-Bar & Sparkline Table', group: 'Tables' },
   { id: 'matrix', label: 'Stepped Matrix', group: 'Tables' },
   { id: 'gauge', label: 'Radial Target Gauge', group: 'Cards & Goals' },
   { id: 'bullet', label: 'Bullet Scorecard', group: 'Cards & Goals' },
@@ -96,7 +108,7 @@ export const ChartStudioBuilderSection: React.FC<ChartStudioBuilderSectionProps>
 
   const geoDetection = useMemo(() => detectGeographicColumns(sampleRows), [sampleRows]);
 
-  const { categoryCol, metricCol, secondaryMetricCol, distinctCategories } = useMemo(() => {
+  const { categoryCol, metricCol, secondaryMetricCol, distinctCategories, columnProfiles } = useMemo(() => {
     const cols = Object.keys(sampleRows[0] || {});
     const cat =
       cols.find((c) => typeof sampleRows[0]?.[c] === 'string' && !/date|id/i.test(c)) ||
@@ -114,13 +126,32 @@ export const ChartStudioBuilderSection: React.FC<ChartStudioBuilderSectionProps>
     const distinct = Array.from(
       new Set(sampleRows.map((r) => String(r[cat] ?? '')).filter(Boolean))
     ).slice(0, 8);
+    const profiles = cols.slice(0, 10).map((c) => {
+      const distinctVals = new Set(sampleRows.map((r) => String(r[c] ?? '')).filter(Boolean)).size;
+      const isDate = /date|month|period|year|quarter/i.test(c);
+      const isNum = numCols.includes(c);
+      return {
+        name: c,
+        dataType: isDate ? 'date' : isNum ? 'number' : 'string',
+        distinctCount: distinctVals,
+      };
+    });
     return {
       categoryCol: cat,
       metricCol: m1,
       secondaryMetricCol: m2,
       distinctCategories: distinct,
+      columnProfiles: profiles,
     };
   }, [sampleRows]);
+
+  const [insightSelectedCols, setInsightSelectedCols] = useState<string[]>([]);
+  const activeInsightCols =
+    insightSelectedCols.length > 0 ? insightSelectedCols : [categoryCol, metricCol];
+  const smartSuggestion = useMemo(
+    () => recommendVisualForColumns(columnProfiles, activeInsightCols),
+    [columnProfiles, activeInsightCols]
+  );
 
   const filteredRows = useMemo(() => {
     if (!selectedSlicerValue) return sampleRows;
@@ -154,7 +185,7 @@ export const ChartStudioBuilderSection: React.FC<ChartStudioBuilderSectionProps>
               )}
             </div>
             <p className="text-xs text-[var(--text-secondary)]">
-              27+ interactive visuals, offline World/US/Pakistan maps, Key Influencers AI, and 6 boardroom layouts
+              36 interactive visuals (Pareto, Sankey, Histogram, Heatmaps, Offline Maps) and 6 boardroom layouts
             </p>
           </div>
         </div>
@@ -170,7 +201,7 @@ export const ChartStudioBuilderSection: React.FC<ChartStudioBuilderSectionProps>
                 : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)]'
             }`}
           >
-            Chart Studio Picker (27 Visuals)
+            Chart Studio Picker ({STUDIO_VISUAL_CATALOG.length} Visuals)
           </button>
           <button
             type="button"
@@ -195,6 +226,74 @@ export const ChartStudioBuilderSection: React.FC<ChartStudioBuilderSectionProps>
         />
       ) : (
         <div className="space-y-4">
+          {/* Smart Insights Visual Recommender */}
+          <div
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 space-y-2.5"
+            data-testid="smart-insights-recommender"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Sparkles className="w-4 h-4 text-[var(--accent)] shrink-0" strokeWidth={1.75} />
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[var(--text-primary)]">
+                    Smart insights: Recommended visual — {smartSuggestion.label}
+                  </div>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    {smartSuggestion.reason}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setSelectedVisualType(smartSuggestion.visualType)}
+                  data-testid="smart-insights-apply-btn"
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--accent)] text-[var(--text-on-accent)] hover:opacity-90 transition-opacity"
+                >
+                  Apply {smartSuggestion.label}
+                </button>
+                {smartSuggestion.alternatives.slice(0, 1).map((alt) => (
+                  <button
+                    key={alt.visualType}
+                    type="button"
+                    onClick={() => setSelectedVisualType(alt.visualType)}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  >
+                    Try {alt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="text-[var(--text-muted)] font-medium mr-1">Columns to inspect:</span>
+              {columnProfiles.slice(0, 7).map((col) => {
+                const isSelected = activeInsightCols.includes(col.name);
+                return (
+                  <button
+                    key={col.name}
+                    type="button"
+                    data-testid={`smart-insight-col-${col.name}`}
+                    onClick={() =>
+                      setInsightSelectedCols((prev) => {
+                        const base = prev.length > 0 ? prev : [categoryCol, metricCol];
+                        return base.includes(col.name)
+                          ? base.filter((c) => c !== col.name)
+                          : [...base, col.name];
+                      })
+                    }
+                    className={`px-2 py-0.5 rounded border transition-colors ${
+                      isSelected
+                        ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--text-primary)] font-semibold'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {col.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Visual Type Selector Strip */}
           <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Chart Studio Visual Types">
             {STUDIO_VISUAL_CATALOG.map((v) => (

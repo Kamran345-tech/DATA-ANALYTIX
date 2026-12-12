@@ -29,28 +29,47 @@ interface SlicerMeta {
 
 export const InteractiveSlicersBar: React.FC<{
   className?: string;
-}> = ({ className = '' }) => {
+  sticky?: boolean;
+  dashboardId?: string;
+}> = ({ className = '', sticky = false, dashboardId }) => {
   const { 
     columns, 
     cleanRows, 
     filteredRows, 
     filters, 
     setFilters, 
+    setSlicerValue,
     toggleSlicerItem, 
     clearSlicer, 
     clearAllSlicers,
     setMetricRangeFilter,
     clearMetricRangeFilter,
     setDatePresetFilter,
-    themeMode 
+    saveDashboardSlicers,
+    restoreDashboardSlicers,
   } = usePlatform();
 
   const flags = loadFeatureFlags();
   const isUnified = Boolean(flags.unifiedTheme || flags.depthUI || flags.analyticsPacks);
-  const isLight = themeMode === 'light';
   const [isExpanded, setIsExpanded] = useState(() => !isUnified);
   const [activeSearchCol, setActiveSearchCol] = useState<string | null>(null);
   const [slicerSearchTerms, setSlicerSearchTerms] = useState<Record<string, string>>({});
+  const hydratedDashRef = React.useRef<string | null>(null);
+
+  // Restore saved slicer state per dashboardId when switching dashboards
+  React.useEffect(() => {
+    if (!dashboardId) return;
+    if (hydratedDashRef.current !== dashboardId) {
+      hydratedDashRef.current = dashboardId;
+      restoreDashboardSlicers(dashboardId);
+    }
+  }, [dashboardId, restoreDashboardSlicers]);
+
+  // Persist slicer state per dashboardId whenever filters change
+  React.useEffect(() => {
+    if (!dashboardId || hydratedDashRef.current !== dashboardId) return;
+    saveDashboardSlicers(dashboardId, filters);
+  }, [dashboardId, filters, saveDashboardSlicers]);
 
   // Dynamic active slicer column list (customizable by user, persisted in localStorage)
   const [activeSlicerColNames, setActiveSlicerColNames] = useState<string[]>(() => {
@@ -211,7 +230,10 @@ export const InteractiveSlicersBar: React.FC<{
   return (
     <div
       data-testid="shared-filter-chip-bar"
-      className={`rounded-2xl border transition-all duration-200 overflow-hidden bg-[var(--bg-card)] border-[var(--border-subtle)] shadow-xs ${className}`}
+      data-dashboard-slicer-id={dashboardId || 'global'}
+      className={`no-print rounded-2xl border transition-all duration-200 overflow-hidden bg-[var(--bg-card)] border-[var(--border-subtle)] shadow-xs ${
+        sticky ? 'vip-sticky-filter-bar' : ''
+      } ${className}`}
     >
       {/* =================================================================== */}
       {/* COMPACT ACTIVE-FILTER CHIP BAR + COLLAPSIBLE DRAWER TRIGGER         */}
@@ -271,6 +293,31 @@ export const InteractiveSlicersBar: React.FC<{
               </button>
             )}
           </div>
+
+          {/* Quick Single-Click Dropdown Slicer for Primary Dimension */}
+          {slicerColumns.length > 0 && (
+            <select
+              aria-label={`Quick filter by ${slicerColumns[0].columnName}`}
+              data-testid="shared-filter-quick-dropdown"
+              value={filters.slicers?.[slicerColumns[0].columnName]?.[0] || ''}
+              onChange={(e) => {
+                const col = slicerColumns[0].columnName;
+                if (!e.target.value) {
+                  clearSlicer(col);
+                } else {
+                  setSlicerValue(col, [e.target.value]);
+                }
+              }}
+              className="hidden md:block min-h-[34px] max-w-[170px] px-2.5 py-1 text-xs rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-primary focus:outline-none focus:border-accent"
+            >
+              <option value="">All {slicerColumns[0].columnName}</option>
+              {slicerColumns[0].valuesWithCounts.slice(0, 20).map((item) => (
+                <option key={item.value} value={item.value}>
+                  {item.value} ({item.count})
+                </option>
+              ))}
+            </select>
+          )}
 
           {/* Active Filter Chips inline in the compact bar */}
           <div className="flex flex-wrap items-center gap-1.5">
@@ -441,22 +488,18 @@ export const InteractiveSlicersBar: React.FC<{
       </div>
 
       {/* =================================================================== */}
-      {/* COLLAPSIBLE DRAWER BODY                                             */}
+      {/* COLLAPSIBLE DRAWER BODY (100% Semantic Design Tokens)               */}
       {/* =================================================================== */}
       {isExpanded && (
         <div data-testid="shared-filter-drawer" className="p-4 space-y-4 border-t border-[var(--border-subtle)]">
           
           {/* Quick Preset Date & Numeric Slicers Bar */}
           <div className="flex flex-wrap items-center gap-3">
-            {/* Relative Date Slicer Pills */}
+            {/* Relative Date Slicer Controls */}
             {dateCol && (
-              <div className={`flex flex-wrap items-center gap-1.5 p-1 rounded-xl border ${
-                isLight ? 'bg-elevated border-slate-200' : 'bg-elevated border-teal-500/40'
-              }`}>
-                <div className={`flex items-center gap-1 px-2 text-[11px] font-semibold uppercase ${
-                  isLight ? 'text-muted' : 'text-secondary'
-                }`}>
-                  <Calendar className="w-3 h-3" />
+              <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+                <div className="flex items-center gap-1 px-2 text-[11px] font-semibold uppercase text-[var(--text-secondary)]">
+                  <Calendar className="w-3 h-3 text-[var(--accent)]" />
                   <span>Timeline</span>
                 </div>
 
@@ -466,15 +509,13 @@ export const InteractiveSlicersBar: React.FC<{
                   return (
                     <button
                       key={preset}
+                      type="button"
+                      data-testid={`slicer-date-preset-${preset}`}
                       onClick={() => setDatePresetFilter(preset)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${
+                      className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
                         isActive
-                          ? isLight 
-                            ? 'bg-sky-600 text-primary font-bold shadow-xs hover:bg-sky-700' 
-                            : 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/40 font-bold shadow-xs'
-                          : isLight 
-                            ? 'text-muted hover:bg-white hover:text-primary' 
-                            : 'text-secondary hover:bg-card-hover'
+                          ? 'bg-[var(--accent)] text-[var(--text-on-accent)] font-semibold'
+                          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)]'
                       }`}
                     >
                       {labels[preset]}
@@ -483,50 +524,48 @@ export const InteractiveSlicersBar: React.FC<{
                 })}
 
                 {/* Custom Date Pickers */}
-                <div className="flex items-center gap-1 pl-1 border-l border-slate-300/50">
+                <div className="flex items-center gap-1 pl-1.5 border-l border-[var(--border-subtle)]">
                   <input
                     type="date"
+                    aria-label="Filter start date"
                     value={filters.dateRange.start || ''}
                     onChange={(e) => setFilters(prev => ({
                       ...prev,
                       datePreset: 'custom',
                       dateRange: { ...prev.dateRange, start: e.target.value }
                     }))}
-                    className={`text-[11px] px-1.5 py-1 rounded border bg-transparent focus:outline-none ${
-                      isLight ? 'border-slate-300 text-primary' : 'border-subtle text-primary'
-                    }`}
+                    className="text-[11px] px-1.5 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                     title="Start Date"
                   />
-                  <span className={`text-[10px] ${isLight ? 'text-secondary' : 'text-muted'}`}>to</span>
+                  <span className="text-[10px] text-[var(--text-muted)]">to</span>
                   <input
                     type="date"
+                    aria-label="Filter end date"
                     value={filters.dateRange.end || ''}
                     onChange={(e) => setFilters(prev => ({
                       ...prev,
                       datePreset: 'custom',
                       dateRange: { ...prev.dateRange, end: e.target.value }
                     }))}
-                    className={`text-[11px] px-1.5 py-1 rounded border bg-transparent focus:outline-none ${
-                      isLight ? 'border-slate-300 text-primary' : 'border-subtle text-primary'
-                    }`}
+                    className="text-[11px] px-1.5 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                     title="End Date"
                   />
                 </div>
               </div>
             )}
 
-            {/* Primary Numeric Measure Slicer */}
+            {/* Primary Numeric Measure Slicer (Inputs + Live Range Slider) */}
             {primaryMetricCol && metricBounds && (
-              <div className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs ${
-                isLight ? 'bg-elevated border-slate-200 text-primary' : 'bg-elevated border-teal-500/40 text-secondary'
-              }`}>
-                <div className="flex items-center gap-1 font-semibold uppercase text-[11px]">
-                  <BarChart2 className={`w-3.5 h-3.5 ${isLight ? 'text-sky-600' : 'text-cyan-400'}`} />
+              <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs text-[var(--text-primary)]">
+                <div className="flex items-center gap-1 font-semibold uppercase text-[11px] text-[var(--text-secondary)]">
+                  <BarChart2 className="w-3.5 h-3.5 text-[var(--accent)]" />
                   <span>{primaryMetricCol}</span>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <input
                     type="number"
+                    aria-label={`Minimum ${primaryMetricCol}`}
+                    data-testid="slicer-numeric-min"
                     placeholder={`Min ${metricBounds.min.toLocaleString()}`}
                     value={filters.metricRange?.column === primaryMetricCol ? filters.metricRange.min : ''}
                     onChange={(e) => {
@@ -534,11 +573,13 @@ export const InteractiveSlicersBar: React.FC<{
                       const currentMax = filters.metricRange?.max ?? metricBounds.max;
                       setMetricRangeFilter(primaryMetricCol, val, currentMax);
                     }}
-                    className="min-w-[110px] w-28 px-2.5 py-1 text-xs rounded border border-subtle text-primary bg-input focus:outline-none font-mono tabular-nums"
+                    className="min-w-[100px] w-24 px-2 py-1 text-xs rounded border border-[var(--border-subtle)] text-[var(--text-primary)] bg-[var(--bg-input)] focus:outline-none focus:border-[var(--accent)] font-mono tabular-nums"
                   />
-                  <span className="text-muted">–</span>
+                  <span className="text-[var(--text-muted)]">–</span>
                   <input
                     type="number"
+                    aria-label={`Maximum ${primaryMetricCol}`}
+                    data-testid="slicer-numeric-max"
                     placeholder={`Max ${metricBounds.max.toLocaleString()}`}
                     value={filters.metricRange?.column === primaryMetricCol ? filters.metricRange.max : ''}
                     onChange={(e) => {
@@ -546,12 +587,29 @@ export const InteractiveSlicersBar: React.FC<{
                       const currentMin = filters.metricRange?.min ?? metricBounds.min;
                       setMetricRangeFilter(primaryMetricCol, currentMin, val);
                     }}
-                    className="min-w-[110px] w-28 px-2.5 py-1 text-xs rounded border border-subtle text-primary bg-input focus:outline-none font-mono tabular-nums"
+                    className="min-w-[100px] w-24 px-2 py-1 text-xs rounded border border-[var(--border-subtle)] text-[var(--text-primary)] bg-[var(--bg-input)] focus:outline-none focus:border-[var(--accent)] font-mono tabular-nums"
                   />
+                  {metricBounds.max > metricBounds.min && (
+                    <input
+                      type="range"
+                      aria-label={`Minimum ${primaryMetricCol} slider`}
+                      data-testid="slicer-numeric-slider"
+                      min={metricBounds.min}
+                      max={metricBounds.max}
+                      value={filters.metricRange?.column === primaryMetricCol ? filters.metricRange.min : metricBounds.min}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        const currentMax = filters.metricRange?.max ?? metricBounds.max;
+                        setMetricRangeFilter(primaryMetricCol, val, Math.max(val, currentMax));
+                      }}
+                      className="w-24 accent-[var(--accent)] cursor-pointer"
+                    />
+                  )}
                   {filters.metricRange && (
                     <button
+                      type="button"
                       onClick={clearMetricRangeFilter}
-                      className="p-0.5 hover:text-rose-500 transition-colors"
+                      className="p-0.5 text-[var(--text-secondary)] hover:text-[var(--danger)] transition-colors"
                       title="Clear numeric threshold"
                     >
                       <X className="w-3.5 h-3.5" />
@@ -578,26 +636,18 @@ export const InteractiveSlicersBar: React.FC<{
                   key={slicer.columnName}
                   className={`rounded-xl border p-3 flex flex-col justify-between transition-all ${
                     activeValues.length > 0
-                      ? isLight 
-                        ? 'bg-sky-50/60 border-sky-300 ring-1 ring-sky-300/50 shadow-xs' 
-                        : 'bg-elevated border-cyan-400/40 ring-1 ring-cyan-400/20'
-                      : isLight 
-                        ? 'bg-white border-slate-200 shadow-xs' 
-                        : 'bg-elevated border-teal-500/40'
+                      ? 'bg-[var(--bg-elevated)] border-[var(--accent)] ring-1 ring-[var(--accent)]/25'
+                      : 'bg-[var(--bg-elevated)]/60 border-[var(--border-subtle)]'
                   }`}
                 >
                   {/* Slicer Card Header */}
-                  <div className="flex items-center justify-between pb-2 mb-2 border-b border-inherit">
+                  <div className="flex items-center justify-between pb-2 mb-2 border-b border-[var(--border-subtle)]">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span className={`text-xs font-bold truncate ${
-                        isLight ? 'text-primary' : 'text-primary'
-                      }`}>
+                      <span className="text-xs font-bold truncate text-[var(--text-primary)]">
                         {slicer.columnName}
                       </span>
                       {activeValues.length > 0 && (
-                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
-                          isLight ? 'bg-sky-100 text-sky-800 border border-sky-200' : 'bg-cyan-500/20 text-cyan-300'
-                        }`}>
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums font-bold bg-[var(--accent)] text-[var(--text-on-accent)]">
                           {activeValues.length}
                         </span>
                       )}
@@ -607,11 +657,12 @@ export const InteractiveSlicersBar: React.FC<{
                       {/* Search in Slicer Toggle */}
                       {slicer.totalDistinct > 4 && (
                         <button
+                          type="button"
                           onClick={() => setActiveSearchCol(activeSearchCol === slicer.columnName ? null : slicer.columnName)}
                           className={`p-1 rounded transition-colors ${
                             activeSearchCol === slicer.columnName
-                              ? isLight ? 'bg-sky-100 text-sky-800' : 'bg-cyan-400/20 text-cyan-300'
-                              : isLight ? 'text-secondary hover:text-muted' : 'text-muted hover:text-secondary'
+                              ? 'bg-[var(--accent)] text-[var(--text-on-accent)]'
+                              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                           }`}
                           title="Search within slicer options"
                         >
@@ -622,10 +673,9 @@ export const InteractiveSlicersBar: React.FC<{
                       {/* Clear Slicer Button */}
                       {activeValues.length > 0 && (
                         <button
+                          type="button"
                           onClick={() => clearSlicer(slicer.columnName)}
-                          className={`text-[10px] font-semibold px-1.5 py-0.5 rounded transition-colors ${
-                            isLight ? 'text-rose-600 hover:bg-rose-50' : 'text-rose-400 hover:bg-rose-500/10'
-                          }`}
+                          className="text-[10px] font-semibold px-1.5 py-0.5 rounded text-[var(--danger)] hover:bg-[var(--bg-card)] transition-colors"
                           title="Clear this slicer"
                         >
                           Reset
@@ -634,10 +684,9 @@ export const InteractiveSlicersBar: React.FC<{
 
                       {/* Remove Slicer Card Button */}
                       <button
+                        type="button"
                         onClick={() => handleRemoveSlicerColumn(slicer.columnName)}
-                        className={`p-1 rounded transition-colors ${
-                          isLight ? 'text-secondary hover:text-rose-600 hover:bg-rose-50' : 'text-muted hover:text-rose-400 hover:bg-rose-500/10'
-                        }`}
+                        className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--danger)] transition-colors"
                         title={`Remove ${slicer.columnName} slicer`}
                       >
                         <X className="w-3 h-3" />
@@ -653,55 +702,46 @@ export const InteractiveSlicersBar: React.FC<{
                         placeholder={`Filter ${slicer.columnName}...`}
                         value={slicerSearchTerms[slicer.columnName] || ''}
                         onChange={(e) => setSlicerSearchTerms(prev => ({ ...prev, [slicer.columnName]: e.target.value }))}
-                        className={`w-full text-xs px-2 py-1 rounded-lg border focus:outline-none ${
-                          isLight 
-                            ? 'bg-white border-slate-300 text-primary placeholder:text-secondary' 
-                            : 'bg-input border-subtle text-primary placeholder:text-muted'
-                        }`}
+                        className="w-full text-xs px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
                         autoFocus
                       />
                     </div>
                   )}
 
-                  {/* Slicer Items: Multi-Select Pills */}
+                  {/* Slicer Items: Multi-Select Options */}
                   <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto pr-1">
                     {/* "All" Option */}
                     <button
+                      type="button"
                       onClick={() => clearSlicer(slicer.columnName)}
-                      className={`px-2 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer flex items-center gap-1 ${
+                      className={`px-2 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center gap-1 ${
                         isAllSelected
-                          ? isLight 
-                            ? 'bg-sky-50 text-sky-700 border border-sky-300 font-semibold shadow-2xs hover:bg-sky-100' 
-                            : 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/40 font-semibold shadow-2xs hover:bg-cyan-500/30'
-                          : isLight 
-                            ? 'bg-white text-muted border border-slate-200 hover:bg-elevated hover:text-primary' 
-                            : 'bg-input text-secondary border border-teal-500/40 hover:bg-card-hover hover:text-primary'
+                          ? 'bg-[var(--accent)]/15 text-[var(--text-primary)] border border-[var(--accent)] font-semibold'
+                          : 'bg-[var(--bg-card)] text-[var(--text-secondary)] border border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
                       }`}
                     >
                       <span>(All)</span>
-                      <span className="text-[10px] opacity-75 font-mono">({slicer.totalDistinct})</span>
+                      <span className="text-[10px] opacity-75 font-mono tabular-nums">({slicer.totalDistinct})</span>
                     </button>
 
-                    {/* Individual Value Pills */}
+                    {/* Individual Value Buttons */}
                     {filteredValues.slice(0, 15).map(({ value, count }) => {
                       const isSelected = activeValues.includes(value);
                       return (
                         <button
                           key={value}
+                          type="button"
+                          data-testid={`slicer-option-${slicer.columnName}-${value}`}
                           onClick={() => toggleSlicerItem(slicer.columnName, value)}
-                          className={`px-2 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
+                          className={`px-2 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
                             isSelected
-                              ? isLight 
-                                ? 'bg-sky-600 text-primary font-bold shadow-xs ring-1 ring-sky-600' 
-                                : 'bg-cyan-500/20 text-cyan-300 font-bold shadow-xs ring-1 ring-cyan-400'
-                              : isLight 
-                                ? 'bg-white text-muted border border-slate-200 hover:bg-elevated hover:border-slate-300 hover:text-primary' 
-                                : 'bg-input text-secondary border border-teal-500/40 hover:bg-card-hover hover:border-gray-500'
+                              ? 'bg-[var(--accent)] text-[var(--text-on-accent)] font-semibold'
+                              : 'bg-[var(--bg-card)] text-[var(--text-secondary)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                           }`}
                           title={`${value} (${count.toLocaleString()} occurrences)`}
                         >
                           <span className="truncate max-w-[120px]">{value}</span>
-                          <span className={`text-[10px] font-mono ${isSelected ? (isLight ? 'text-sky-100' : 'text-primary font-bold') : (isLight ? 'text-secondary' : 'text-muted')}`}>
+                          <span className="text-[10px] font-mono tabular-nums opacity-80">
                             {count}
                           </span>
                         </button>
@@ -710,7 +750,7 @@ export const InteractiveSlicersBar: React.FC<{
                   </div>
 
                   {filteredValues.length > 15 && (
-                    <div className={`mt-1 text-[10px] font-mono text-right ${isLight ? 'text-secondary' : 'text-muted'}`}>
+                    <div className="mt-1 text-[10px] font-mono tabular-nums text-right text-[var(--text-muted)]">
                       +{filteredValues.length - 15} more values...
                     </div>
                   )}
@@ -721,11 +761,9 @@ export const InteractiveSlicersBar: React.FC<{
 
           {/* Active Slicers Chip Summary Bar */}
           {hasActiveFilters && (
-            <div className={`pt-2 flex flex-wrap items-center gap-2 border-t ${
-              isLight ? 'border-slate-200 text-muted' : 'border-teal-500/40 text-secondary'
-            }`}>
+            <div className="pt-2 flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] text-[var(--text-secondary)]">
               <span className="text-[11px] font-bold uppercase tracking-wider flex items-center gap-1">
-                <Filter className="w-3 h-3 text-sky-600 dark:text-cyan-400" />
+                <Filter className="w-3 h-3 text-[var(--accent)]" />
                 Active Slicers:
               </span>
 
@@ -735,17 +773,14 @@ export const InteractiveSlicersBar: React.FC<{
                 return (
                   <div 
                     key={col}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border font-medium ${
-                      isLight 
-                        ? 'bg-sky-50 text-sky-900 border-sky-300' 
-                        : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
-                    }`}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border border-[var(--accent)]/40 bg-[var(--bg-elevated)] text-[var(--text-primary)] font-medium"
                   >
                     <span className="font-bold">{col}:</span>
                     <span>{vals.join(', ')}</span>
                     <button
+                      type="button"
                       onClick={() => clearSlicer(col)}
-                      className="ml-1 hover:text-rose-500 transition-colors"
+                      className="ml-1 text-[var(--text-muted)] hover:text-[var(--danger)] transition-colors"
                       title={`Remove filter on ${col}`}
                     >
                       <X className="w-3.5 h-3.5" />
@@ -756,12 +791,10 @@ export const InteractiveSlicersBar: React.FC<{
 
               {/* Date preset chip */}
               {filters.datePreset && filters.datePreset !== 'all' && (
-                <div className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs border font-medium ${
-                  isLight ? 'bg-cyan-50 text-cyan-900 border-cyan-300' : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
-                }`}>
-                  <CalendarRange className="w-3 h-3" />
+                <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs border border-[var(--accent)]/40 bg-[var(--bg-elevated)] text-[var(--text-primary)] font-medium">
+                  <CalendarRange className="w-3 h-3 text-[var(--accent)]" />
                   <span>Date: {filters.datePreset.toUpperCase()} ({filters.dateRange.start} to {filters.dateRange.end})</span>
-                  <button onClick={() => setDatePresetFilter('all')} className="ml-1 hover:text-rose-500">
+                  <button type="button" onClick={() => setDatePresetFilter('all')} className="ml-1 text-[var(--text-muted)] hover:text-[var(--danger)]">
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
@@ -769,12 +802,10 @@ export const InteractiveSlicersBar: React.FC<{
 
               {/* Metric range chip */}
               {filters.metricRange && (
-                <div className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs border font-medium ${
-                  isLight ? 'bg-amber-50 text-amber-900 border-amber-300' : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                }`}>
-                  <BarChart2 className="w-3 h-3" />
+                <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs border border-[var(--warning)]/40 bg-[var(--bg-elevated)] text-[var(--text-primary)] font-medium">
+                  <BarChart2 className="w-3 h-3 text-[var(--warning)]" />
                   <span>{filters.metricRange.column}: {filters.metricRange.min.toLocaleString()} – {filters.metricRange.max.toLocaleString()}</span>
-                  <button onClick={clearMetricRangeFilter} className="ml-1 hover:text-rose-500">
+                  <button type="button" onClick={clearMetricRangeFilter} className="ml-1 text-[var(--text-muted)] hover:text-[var(--danger)]">
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
@@ -789,28 +820,25 @@ export const InteractiveSlicersBar: React.FC<{
       {/* =================================================================== */}
       {isAddSlicerModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className={`w-full max-w-lg rounded-2xl border p-5 shadow-2xl space-y-4 animate-scaleUp ${
-            isLight ? 'bg-white border-slate-200' : 'bg-card border-teal-500/40'
-          }`}>
-            <div className="flex items-center justify-between pb-3 border-b border-inherit">
+          <div className="w-full max-w-lg rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-card)] p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
               <div className="flex items-center gap-2">
-                <div className={`p-2 rounded-xl ${isLight ? 'bg-sky-100 text-sky-700' : 'bg-cyan-500/20 text-cyan-400'}`}>
+                <div className="p-2 rounded-xl bg-[var(--accent)]/15 text-[var(--accent)]">
                   <Plus className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className={`text-sm font-bold uppercase tracking-wider ${isLight ? 'text-primary' : 'text-primary'}`}>
+                  <h3 className="text-sm font-bold uppercase tracking-wider text-[var(--text-primary)]">
                     Add Slicer Column
                   </h3>
-                  <p className={`text-xs ${isLight ? 'text-muted' : 'text-secondary'}`}>
+                  <p className="text-xs text-[var(--text-secondary)]">
                     Select any dataset dimension to add as a live interactive slicer card
                   </p>
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setIsAddSlicerModalOpen(false)}
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                  isLight ? 'text-muted hover:bg-elevated' : 'text-secondary hover:bg-white/10'
-                }`}
+                className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -818,17 +846,13 @@ export const InteractiveSlicersBar: React.FC<{
 
             {/* Column search input */}
             <div className="relative">
-              <Search className={`w-4 h-4 absolute left-3 top-2.5 ${isLight ? 'text-secondary' : 'text-muted'}`} />
+              <Search className="w-4 h-4 absolute left-3 top-2.5 text-[var(--text-muted)]" />
               <input
                 type="text"
                 value={addSlicerSearchQuery}
                 onChange={(e) => setAddSlicerSearchQuery(e.target.value)}
                 placeholder="Search available columns..."
-                className={`w-full pl-9 pr-3 py-2 text-xs rounded-xl border focus:outline-none ${
-                  isLight 
-                    ? 'bg-elevated border-slate-300 text-primary placeholder:text-secondary focus:border-sky-500' 
-                    : 'bg-input border-teal-500/40 text-primary placeholder:text-muted focus:border-cyan-400'
-                }`}
+                className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
                 autoFocus
               />
             </div>
@@ -839,35 +863,24 @@ export const InteractiveSlicersBar: React.FC<{
                 availableColumnsToAdd.map(col => (
                   <div
                     key={col.name}
-                    className={`flex items-center justify-between p-2.5 rounded-xl border transition-all ${
-                      isLight 
-                        ? 'bg-elevated border-slate-200 hover:bg-sky-50/70 hover:border-sky-200' 
-                        : 'bg-elevated border-teal-500/40 hover:bg-card-hover hover:border-cyan-500/30'
-                    }`}
+                    className="flex items-center justify-between p-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent)] transition-all"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span className={`text-xs font-bold truncate ${isLight ? 'text-primary' : 'text-primary'}`}>
+                      <span className="text-xs font-bold truncate text-[var(--text-primary)]">
                         {col.name}
                       </span>
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold ${
-                        col.dataType === 'number'
-                          ? isLight ? 'bg-amber-100 text-amber-800' : 'bg-amber-500/20 text-amber-300'
-                          : isLight ? 'bg-input text-muted' : 'bg-gray-800 text-secondary'
-                      }`}>
+                      <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-[var(--bg-card)] text-[var(--text-secondary)] border border-[var(--border-subtle)]">
                         {col.dataType}
                       </span>
-                      <span className={`text-[10px] font-mono ${isLight ? 'text-muted' : 'text-secondary'}`}>
+                      <span className="text-[10px] font-mono tabular-nums text-[var(--text-muted)]">
                         {col.distinctCount} distinct values
                       </span>
                     </div>
 
                     <button
+                      type="button"
                       onClick={() => handleAddSlicerColumn(col.name)}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer ${
-                        isLight 
-                          ? 'bg-sky-600 hover:bg-sky-700 text-primary shadow-xs' 
-                          : 'bg-cyan-500 hover:bg-cyan-400 text-primary shadow-xs'
-                      }`}
+                      className="px-3 py-1 rounded-lg text-xs font-semibold bg-[var(--accent)] text-[var(--text-on-accent)] hover:opacity-90 transition-opacity flex items-center gap-1 cursor-pointer"
                     >
                       <Plus className="w-3 h-3" />
                       <span>Add</span>
@@ -875,21 +888,20 @@ export const InteractiveSlicersBar: React.FC<{
                   </div>
                 ))
               ) : (
-                <div className={`p-6 text-center text-xs ${isLight ? 'text-muted' : 'text-secondary'}`}>
+                <div className="p-6 text-center text-xs text-[var(--text-secondary)]">
                   {addSlicerSearchQuery ? 'No matching columns found.' : 'All eligible columns are already active as slicers.'}
                 </div>
               )}
             </div>
 
-            <div className="flex items-center justify-between pt-2 border-t border-inherit text-xs">
-              <span className={isLight ? 'text-muted' : 'text-secondary'}>
+            <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)] text-xs">
+              <span className="text-[var(--text-secondary)]">
                 {activeSlicerColNames.length} active slicers currently
               </span>
               <button
+                type="button"
                 onClick={() => setIsAddSlicerModalOpen(false)}
-                className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
-                  isLight ? 'bg-input text-primary hover:bg-input' : 'bg-gray-800 text-primary hover:bg-gray-700'
-                }`}
+                className="px-3 py-1.5 rounded-lg font-semibold cursor-pointer bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)]"
               >
                 Close
               </button>

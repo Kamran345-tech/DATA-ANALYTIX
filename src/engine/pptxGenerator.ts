@@ -79,6 +79,7 @@ export interface PresentationBuildOptions {
   customVisuals?: VisualConfig[];
   themeMode?: 'dark' | 'light';
   userTargets?: Record<string, number>;
+  activeFiltersSummary?: string;
 }
 
 export interface PresentationSlideKpiItem {
@@ -1756,7 +1757,9 @@ export function buildPresentationSlides(
         datasetName,
         periodLabel: periodSpan,
         preparedBy: `${author} • ${department} (${companyName})`,
-        scopeLabel: `${scopeLabel} (${availableKpis.length}/${slideKpis.length} Active KPIs)`,
+        scopeLabel: options.activeFiltersSummary
+          ? `${scopeLabel} · Filtered: ${options.activeFiltersSummary}`
+          : `${scopeLabel} (${availableKpis.length}/${slideKpis.length} Active KPIs)`,
         qualityChipLabel,
         qualityIssuesCount: resolvedIssuesCount,
       },
@@ -1773,7 +1776,9 @@ export function buildPresentationSlides(
       bullets: fitSlideBullets(
         [
           `Dataset & Scope: ${datasetName} (${rows.length.toLocaleString()} rows, ${columns.length} columns).`,
-          `Time Horizon: ${periodSpan} (${scopeLabel}).`,
+          options.activeFiltersSummary
+            ? `Active Filters: ${options.activeFiltersSummary}.`
+            : `Time Horizon: ${periodSpan} (${scopeLabel}).`,
           `Prepared By: ${author}, ${department} (${companyName}).`,
           `Data Governance: ${qualityChipLabel}.`,
         ],

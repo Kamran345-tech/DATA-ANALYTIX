@@ -69,6 +69,7 @@ import {
 } from '../../engine/pptxGenerator';
 import { loadFeatureFlags, FeatureFlags } from '../../config/features';
 import { getKpiAssumptionDetails } from '../../analytics/kpiFormulaAudit';
+import { PageAnatomyFooter } from '../common/PageShell';
 import { jsPDF } from 'jspdf';
 
 export type PeriodComparisonMode = 'previous_period' | 'target' | 'last_year';
@@ -623,7 +624,10 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
         packId: activePack.id,
         themeMode: activeThemeMode,
         userTargets,
-        rows: activeRows,
+        activeFiltersSummary: crossFilterCategory
+          ? `${categoryCol}: ${crossFilterCategory}`
+          : undefined,
+        rows: filteredRows,
         columns: [],
       });
       const filename = `VIP-Boardroom-${activePack.id}-${selectedLayoutId}.pptx`;
@@ -658,7 +662,10 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
         packId: activePack.id,
         themeMode: activeThemeMode,
         userTargets,
-        rows: activeRows,
+        activeFiltersSummary: crossFilterCategory
+          ? `${categoryCol}: ${crossFilterCategory}`
+          : undefined,
+        rows: filteredRows,
         columns: [],
       });
 
@@ -2420,6 +2427,16 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {!isPresentationMode && (
+        <PageAnatomyFooter
+          dataSource={`${activePack.name} (${activeLayout.name})`}
+          sourceKind={activeRows.length > 0 ? 'uploaded' : 'sample'}
+          rowCount={activeRows.length}
+          filteredRowCount={filteredRows.length}
+          activeFilterSummary={crossFilterCategory ? `${categoryCol}: ${crossFilterCategory}` : undefined}
+        />
       )}
     </div>
   );

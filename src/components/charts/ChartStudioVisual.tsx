@@ -32,6 +32,16 @@ import {
   isTimeAxisColumn,
 } from '../../analytics/engine';
 import { GeoScopeId } from './geo/geoDataLazy';
+import { VisualActionMenu, VisualActionDataRow } from './VisualActionMenu';
+import {
+  ParetoVisual,
+  HistogramVisual,
+  TrueBoxPlotVisual,
+  StackedBarVisual,
+  RibbonVisual,
+  SankeyVisual,
+  HeatmapMatrixVisual,
+} from './AdvancedVisuals';
 
 const LazyOfflineGeoMap = React.lazy(() => import('./geo/OfflineGeoMap'));
 
@@ -1044,125 +1054,339 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
   }
 
   // B3: TREEMAP / SANKEY
-  if (visualType === 'treemap' || visualType === 'sankey') {
-    const items = [...chartData].sort((a, b) => b.displayValue - a.displayValue).slice(0, 10);
+  if (visualType === 'sankey') {
+    const sankeyTitle =
+      title || `Sankey flow: ${humanizeColumnLabel(categoryCol, 'sentence')} → ${humanizeColumnLabel(groupCol || metricCol, 'lower')}`;
     return (
-      <div
-        className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 space-y-3 h-full"
-        data-testid={`visual-${visualType}`}
+      <VisualActionMenu
+        title={sankeyTitle}
+        visualType={visualType}
+        categoryCol={categoryCol}
+        metricCol={metricCol}
+        groupCol={groupCol}
+        dataRows={chartData.map((d) => ({
+          category: d.category,
+          value: d.displayValue,
+          secondaryValue: d.secondaryValue,
+          sharePct: (d.displayValue / totalSum) * 100,
+        }))}
+        onDrillDown={(cat) => cat && onCategorySelect?.(cat)}
+        className="h-full"
       >
-        <div>
-          <h3
-            className="text-sm font-semibold text-[var(--text-primary)]"
-            title={
-              title ||
-              (visualType === 'sankey'
-                ? `Sankey Flow: ${categoryCol} → ${groupCol || metricCol}`
-                : `Treemap Composition: ${metricCol} by ${categoryCol}`)
-            }
-          >
-            {title ||
-              (visualType === 'sankey'
-                ? `Sankey Flow: ${categoryCol} → ${groupCol || metricCol}`
-                : `Treemap Composition: ${metricCol} by ${categoryCol}`)}
-          </h3>
-          <p className="text-xs text-[var(--text-secondary)]">
-            Proportional area tiles coloured by Theme Studio tokens (--chart-1..8)
-          </p>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
-          {items.map((item, idx) => {
-            const sharePct = (item.displayValue / totalSum) * 100;
-            return (
-              <button
-                key={item.category}
-                type="button"
-                onClick={() => onCategorySelect?.(item.category)}
-                className="rounded-lg p-3 text-left border border-[var(--border-subtle)] transition-transform hover:scale-[1.01]"
-                style={{
-                  background: CHART_TOKEN_PALETTE[idx % CHART_TOKEN_PALETTE.length],
-                  gridColumn: idx === 0 ? 'span 2 / span 2' : undefined,
-                }}
-              >
-                <div
-                  className="text-xs font-bold text-[var(--bg-surface)] truncate"
-                  title={item.category}
-                >
-                  {item.category}
-                </div>
-                <div className="text-sm font-mono font-extrabold text-[var(--bg-surface)] mt-1">
-                  {fmtCompact(item.displayValue)}
-                </div>
-                <div className="text-[11px] font-medium text-[var(--bg-surface)]/90">
-                  {sharePct.toFixed(1)}% share
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+        <SankeyVisual
+          rows={rows}
+          categoryCol={categoryCol}
+          metricCol={metricCol}
+          groupCol={groupCol}
+          title={title}
+          height={height}
+        />
+      </VisualActionMenu>
     );
   }
 
-  // B4: BOX PLOT / DOT PLOT / HEATMAP
-  if (visualType === 'box_plot' || visualType === 'dot_plot' || visualType === 'heatmap') {
+  if (visualType === 'treemap') {
+    const items = [...chartData].sort((a, b) => b.displayValue - a.displayValue).slice(0, 10);
     return (
-      <div
-        className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 space-y-3 h-full"
-        data-testid={`visual-${visualType}`}
+      <VisualActionMenu
+        title={title || `Treemap composition: ${humanizeColumnLabel(metricCol, 'lower')} by ${humanizeColumnLabel(categoryCol, 'lower')}`}
+        visualType={visualType}
+        categoryCol={categoryCol}
+        metricCol={metricCol}
+        secondaryMetricCol={secondaryMetricCol}
+        groupCol={groupCol}
+        dataRows={chartData.map((d) => ({
+          category: d.category,
+          value: d.displayValue,
+          secondaryValue: d.secondaryValue,
+          sharePct: (d.displayValue / totalSum) * 100,
+        }))}
+        onDrillDown={(cat) => cat && onCategorySelect?.(cat)}
+        className="h-full"
       >
-        <div>
-          <h3
-            className="text-sm font-semibold text-[var(--text-primary)]"
-            title={title || `${visualType.replace('_', ' ').toUpperCase()}: ${metricCol} by ${categoryCol}`}
-          >
-            {title || `${visualType.replace('_', ' ').toUpperCase()}: ${metricCol} by ${categoryCol}`}
-          </h3>
-          <p className="text-xs text-[var(--text-secondary)]">
-            Quartiles: P25={fmtCompact(analyticsStats.p25)} • Median={fmtCompact(analyticsStats.median)} • P75={fmtCompact(analyticsStats.p75)} • Max={fmtCompact(analyticsStats.max)}
-          </p>
-        </div>
-        <div className="space-y-2" role="list">
-          {chartData.slice(0, 8).map((d, idx) => {
-            const ratio = Math.min(
-              100,
-              Math.max(4, (d.displayValue / (analyticsStats.max || 1)) * 100)
-            );
-            return (
-              <div key={d.category} role="listitem" className="grid grid-cols-12 items-center gap-2 text-xs">
-                <div
-                  className="col-span-4 truncate font-medium text-[var(--text-primary)]"
-                  title={d.category}
+        <div
+          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 pr-11 space-y-3 h-full"
+          data-testid={`visual-${visualType}`}
+        >
+          <div>
+            <h3
+              className="text-sm font-semibold text-[var(--text-primary)]"
+              title={title || `Treemap composition: ${metricCol} by ${categoryCol}`}
+            >
+              {title || `Treemap composition: ${humanizeColumnLabel(metricCol, 'lower')} by ${humanizeColumnLabel(categoryCol, 'lower')}`}
+            </h3>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Proportional area tiles scaled by {humanizeColumnLabel(metricCol, 'lower')}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+            {items.map((item, idx) => {
+              const sharePct = (item.displayValue / totalSum) * 100;
+              return (
+                <button
+                  key={item.category}
+                  type="button"
+                  onClick={() => onCategorySelect?.(item.category)}
+                  className="rounded-lg p-3 text-left border border-[var(--border-subtle)] transition-transform hover:scale-[1.01]"
+                  style={{
+                    background: CHART_TOKEN_PALETTE[idx % CHART_TOKEN_PALETTE.length],
+                    gridColumn: idx === 0 ? 'span 2 / span 2' : undefined,
+                  }}
                 >
-                  {d.category}
-                </div>
-                <div className="col-span-6 h-4 rounded-full bg-[var(--bg-elevated)] relative">
                   <div
-                    className="absolute top-0.5 bottom-0.5 rounded"
-                    style={{
-                      left: `${Math.max(0, ratio * 0.45)}%`,
-                      width: `${Math.max(8, ratio * 0.45)}%`,
-                      background: CHART_TOKEN_PALETTE[idx % CHART_TOKEN_PALETTE.length],
-                      opacity: 0.65,
-                    }}
-                  />
-                  <span
-                    className="absolute top-1/2 -translate-y-1/2 w-3 h-3 rounded-full border-2 border-[var(--bg-card)]"
-                    style={{
-                      left: `calc(${ratio}% - 6px)`,
-                      background: CHART_TOKEN_PALETTE[idx % CHART_TOKEN_PALETTE.length],
-                    }}
-                  />
-                </div>
-                <div className="col-span-2 text-right font-mono text-[var(--text-primary)]">
-                  {fmtCompact(d.displayValue)}
-                </div>
-              </div>
-            );
-          })}
+                    className="text-xs font-bold text-[var(--bg-surface)] truncate"
+                    title={item.category}
+                  >
+                    {item.category}
+                  </div>
+                  <div className="text-sm font-mono tabular-nums font-extrabold text-[var(--bg-surface)] mt-1">
+                    {fmtCompact(item.displayValue)}
+                  </div>
+                  <div className="text-[11px] font-medium text-[var(--bg-surface)]/90">
+                    {sharePct.toFixed(1)}% share
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      </VisualActionMenu>
+    );
+  }
+
+  // Helper data rows for VisualActionMenu across all advanced visuals
+  const actionMenuRows: VisualActionDataRow[] = chartData.map((d) => ({
+    category: d.category,
+    value: d.displayValue,
+    secondaryValue: secondaryMetricCol ? d.secondaryValue : undefined,
+    sharePct: (d.displayValue / totalSum) * 100,
+  }));
+
+  // PHASE A ADVANCED VISUALS: Pareto, Histogram, True Box Plot, Stacked & 100% Stacked, Ribbon, Sankey, Multi-Mode Heatmaps
+  if (visualType === 'pareto') {
+    const resolvedTitle =
+      title || `Pareto 80/20: ${humanizeColumnLabel(metricCol, 'sentence')} by ${humanizeColumnLabel(categoryCol, 'lower')}`;
+    return (
+      <VisualActionMenu
+        title={resolvedTitle}
+        visualType={visualType}
+        categoryCol={categoryCol}
+        metricCol={metricCol}
+        dataRows={actionMenuRows}
+        onDrillDown={(cat) => cat && onCategorySelect?.(cat)}
+        className="h-full"
+      >
+        <ParetoVisual
+          data={chartData.map((d) => ({ category: d.category, value: d.displayValue }))}
+          metricCol={metricCol}
+          categoryCol={categoryCol}
+          title={title}
+          height={height}
+          selectedCategory={selectedCategory}
+          onCategorySelect={onCategorySelect}
+        />
+      </VisualActionMenu>
+    );
+  }
+
+  if (visualType === 'histogram') {
+    const resolvedTitle = title || `Distribution histogram: ${humanizeColumnLabel(metricCol, 'lower')}`;
+    return (
+      <VisualActionMenu
+        title={resolvedTitle}
+        visualType={visualType}
+        categoryCol={categoryCol}
+        metricCol={metricCol}
+        dataRows={actionMenuRows}
+        className="h-full"
+      >
+        <HistogramVisual rows={rows} metricCol={metricCol} title={title} height={height} />
+      </VisualActionMenu>
+    );
+  }
+
+  if (visualType === 'box_plot') {
+    const resolvedTitle =
+      title || `Box & whisker distribution: ${humanizeColumnLabel(metricCol, 'lower')} by ${humanizeColumnLabel(categoryCol, 'lower')}`;
+    return (
+      <VisualActionMenu
+        title={resolvedTitle}
+        visualType={visualType}
+        categoryCol={categoryCol}
+        metricCol={metricCol}
+        dataRows={actionMenuRows}
+        onDrillDown={(cat) => cat && onCategorySelect?.(cat)}
+        className="h-full"
+      >
+        <TrueBoxPlotVisual
+          rows={rows}
+          categoryCol={categoryCol}
+          metricCol={metricCol}
+          title={title}
+          height={height}
+        />
+      </VisualActionMenu>
+    );
+  }
+
+  if (visualType === 'stacked_bar' || visualType === 'stacked_bar_100') {
+    const resolvedTitle =
+      title ||
+      `${visualType === 'stacked_bar_100' ? '100% stacked composition' : 'Stacked comparison'}: ${humanizeColumnLabel(metricCol, 'lower')} by ${humanizeColumnLabel(categoryCol, 'lower')}`;
+    return (
+      <VisualActionMenu
+        title={resolvedTitle}
+        visualType={visualType}
+        categoryCol={categoryCol}
+        metricCol={metricCol}
+        secondaryMetricCol={secondaryMetricCol}
+        groupCol={groupCol}
+        dataRows={actionMenuRows}
+        onDrillDown={(cat) => cat && onCategorySelect?.(cat)}
+        className="h-full"
+      >
+        <StackedBarVisual
+          rows={rows}
+          categoryCol={categoryCol}
+          metricCol={metricCol}
+          secondaryMetricCol={secondaryMetricCol}
+          groupCol={groupCol}
+          normalize100={visualType === 'stacked_bar_100'}
+          title={title}
+          height={height}
+          selectedCategory={selectedCategory}
+          onCategorySelect={onCategorySelect}
+        />
+      </VisualActionMenu>
+    );
+  }
+
+  if (visualType === 'ribbon') {
+    const resolvedTitle = title || `Rank ribbon flow: ${humanizeColumnLabel(metricCol, 'lower')}`;
+    return (
+      <VisualActionMenu
+        title={resolvedTitle}
+        visualType={visualType}
+        categoryCol={categoryCol}
+        metricCol={metricCol}
+        groupCol={groupCol}
+        dataRows={actionMenuRows}
+        className="h-full"
+      >
+        <RibbonVisual
+          rows={rows}
+          categoryCol={categoryCol}
+          metricCol={metricCol}
+          groupCol={groupCol}
+          title={title}
+          height={height}
+        />
+      </VisualActionMenu>
+    );
+  }
+
+  if (
+    visualType === 'heatmap' ||
+    visualType === 'heatmap_correlation' ||
+    visualType === 'heatmap_cohort' ||
+    visualType === 'heatmap_calendar' ||
+    visualType === 'heatmap_time'
+  ) {
+    const initMode =
+      visualType === 'heatmap_cohort'
+        ? 'cohort'
+        : visualType === 'heatmap_calendar'
+        ? 'calendar'
+        : visualType === 'heatmap_time'
+        ? 'time'
+        : 'correlation';
+    const resolvedTitle = title || `Heatmap (${initMode}): ${humanizeColumnLabel(metricCol, 'lower')}`;
+    return (
+      <VisualActionMenu
+        title={resolvedTitle}
+        visualType={visualType}
+        categoryCol={categoryCol}
+        metricCol={metricCol}
+        dataRows={actionMenuRows}
+        className="h-full"
+      >
+        <HeatmapMatrixVisual
+          rows={rows}
+          categoryCol={categoryCol}
+          metricCol={metricCol}
+          initialMode={initMode}
+          title={title}
+        />
+      </VisualActionMenu>
+    );
+  }
+
+  // B4: DOT PLOT
+  if (visualType === 'dot_plot') {
+    const dotTitle = title || `Dot plot: ${humanizeColumnLabel(metricCol, 'lower')} by ${humanizeColumnLabel(categoryCol, 'lower')}`;
+    return (
+      <VisualActionMenu
+        title={dotTitle}
+        visualType={visualType}
+        categoryCol={categoryCol}
+        metricCol={metricCol}
+        dataRows={actionMenuRows}
+        onDrillDown={(cat) => cat && onCategorySelect?.(cat)}
+        className="h-full"
+      >
+        <div
+          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 pr-11 space-y-3 h-full"
+          data-testid={`visual-${visualType}`}
+        >
+          <div>
+            <h3 className="text-sm font-semibold text-[var(--text-primary)]" title={dotTitle}>
+              {dotTitle}
+            </h3>
+            <p className="text-xs text-[var(--text-secondary)] tabular-nums">
+              Quartiles: P25={fmtCompact(analyticsStats.p25)} • Median={fmtCompact(analyticsStats.median)} • P75={fmtCompact(analyticsStats.p75)} • Max={fmtCompact(analyticsStats.max)}
+            </p>
+          </div>
+          <div className="space-y-2" role="list">
+            {chartData.slice(0, 8).map((d, idx) => {
+              const ratio = Math.min(
+                100,
+                Math.max(4, (d.displayValue / (analyticsStats.max || 1)) * 100)
+              );
+              return (
+                <div key={d.category} role="listitem" className="grid grid-cols-12 items-center gap-2 text-xs">
+                  <div
+                    className="col-span-4 truncate font-medium text-[var(--text-primary)]"
+                    title={d.category}
+                  >
+                    {d.category}
+                  </div>
+                  <div className="col-span-6 h-4 rounded-full bg-[var(--bg-elevated)] relative">
+                    <div
+                      className="absolute top-1.5 bottom-1.5 left-0 rounded-full"
+                      style={{
+                        width: `${ratio}%`,
+                        background: CHART_TOKEN_PALETTE[idx % CHART_TOKEN_PALETTE.length],
+                        opacity: 0.35,
+                      }}
+                    />
+                    <span
+                      className="absolute top-1/2 -translate-y-1/2 w-3 h-3 rounded-full border-2 border-[var(--bg-card)]"
+                      style={{
+                        left: `calc(${ratio}% - 6px)`,
+                        background: CHART_TOKEN_PALETTE[idx % CHART_TOKEN_PALETTE.length],
+                      }}
+                    />
+                  </div>
+                  <div className="col-span-2 text-right font-mono tabular-nums text-[var(--text-primary)]">
+                    {fmtCompact(d.displayValue)}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </VisualActionMenu>
     );
   }
 
@@ -1347,9 +1571,9 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
             </div>
           </div>
         ) : (
-          <div className="space-y-2 py-1">
-            <div className="flex items-baseline justify-between">
-              <span className="text-2xl font-bold font-mono text-[var(--text-primary)]">
+          <div className="space-y-2.5 py-1">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-2xl font-bold font-mono tabular-nums text-[var(--text-primary)]">
                 {fmtCompact(currentTotal)}
               </span>
               {hasRealTarget && unifiedGauge.targetValue !== null ? (
@@ -1361,7 +1585,7 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
                 >
                   {targetSourceLabel}:{' '}
                   <strong
-                    className={`font-mono ${
+                    className={`font-mono tabular-nums ${
                       isPackBenchmark ? 'text-[var(--text-secondary)]' : 'text-[var(--text-primary)]'
                     }`}
                   >
@@ -1373,14 +1597,32 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
               )}
             </div>
             {hasRealTarget && (
-              <div className="relative h-5 rounded-md bg-[var(--bg-elevated)] overflow-hidden">
-                <div
-                  className="h-full rounded-md transition-all"
-                  style={{
-                    width: `${Math.min(100, attainmentPct)}%`,
-                    background: statusColor,
-                  }}
-                />
+              <div className="space-y-1">
+                {/* True Bullet Chart: qualitative threshold bands + actual bar + vertical target marker */}
+                <div className="relative h-7 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)] overflow-hidden border border-[var(--border-subtle)]">
+                  <div className="absolute inset-y-0 left-0 w-[60%] bg-[var(--danger)]/15" />
+                  <div className="absolute inset-y-0 left-[60%] w-[25%] bg-[var(--warning)]/15" />
+                  <div className="absolute inset-y-0 left-[85%] right-0 bg-[var(--success)]/15" />
+                  <div
+                    className="absolute top-1.5 bottom-1.5 left-0 rounded-r transition-all"
+                    style={{
+                      width: `${Math.min(100, (attainmentPct / 120) * 100)}%`,
+                      background: statusColor,
+                    }}
+                  />
+                  {/* Target marker line at 100% of target (= 83.3% of 120% scale) */}
+                  <div
+                    className="absolute top-0.5 bottom-0.5 w-0.5 bg-[var(--text-primary)]"
+                    style={{ left: '83.3%' }}
+                    title={`Target: ${fmtCompact(unifiedGauge.targetValue || 0)}`}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-[var(--text-muted)]">
+                  <span>0%</span>
+                  <span>60%</span>
+                  <span>Target (100%)</span>
+                  <span>120%</span>
+                </div>
               </div>
             )}
           </div>
@@ -1389,129 +1631,174 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
     );
   }
 
-  // B6 & D2: ENHANCED TABLE & STEPPED MATRIX WITH CONDITIONAL FORMATTING DATA BARS
+  // B6 & D2: ENHANCED TABLE & STEPPED MATRIX WITH CONDITIONAL FORMATTING DATA BARS + INLINE SPARKLINES
   if (visualType === 'table_enhanced' || visualType === 'matrix') {
     const maxRowVal = Math.max(...chartData.map((d) => d.displayValue), 1);
     const tableTitle =
       title ||
       (visualType === 'matrix'
-        ? `Stepped Hierarchy Matrix: ${categoryCol}`
-        : `Conditional Formatting Table: ${categoryCol}`);
+        ? `Stepped hierarchy matrix: ${humanizeColumnLabel(categoryCol, 'lower')}`
+        : `Performance table: ${humanizeColumnLabel(categoryCol, 'lower')}`);
     return (
-      <div
-        className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 space-y-3 h-full"
-        data-testid={`visual-${visualType}`}
+      <VisualActionMenu
+        title={tableTitle}
+        visualType={visualType}
+        categoryCol={categoryCol}
+        metricCol={metricCol}
+        secondaryMetricCol={secondaryMetricCol}
+        dataRows={actionMenuRows}
+        onDrillDown={(cat) => cat && onCategorySelect?.(cat)}
+        className="h-full"
       >
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-semibold text-[var(--text-primary)]" title={tableTitle}>
-              {tableTitle}
-            </h3>
-            <p className="text-xs text-[var(--text-secondary)]">
-              Includes inline data bars, status icons, % share, and grand total row
-            </p>
+        <div
+          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 pr-11 space-y-3 h-full"
+          data-testid={`visual-${visualType}`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]" title={tableTitle}>
+                {tableTitle}
+              </h3>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Conditional data bars, inline sparklines, % share, and grand total
+              </p>
+            </div>
           </div>
-        </div>
 
-        <div className="overflow-x-auto border border-[var(--border-subtle)] rounded-lg">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-b border-[var(--border-subtle)]">
-              <tr>
-                <th className="py-2 px-3">{categoryCol}</th>
-                <th className="py-2 px-3 text-right">{calcResult.label}</th>
-                <th className="py-2 px-3 w-36">Data Bar</th>
-                <th className="py-2 px-3 text-right">% of Total</th>
-                <th className="py-2 px-3 text-center">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--border-subtle)]">
-              {chartData.slice(0, 10).map((d) => {
-                const pct = (d.displayValue / totalSum) * 100;
-                const barW = Math.min(100, Math.max(4, (d.displayValue / maxRowVal) * 100));
-                const isExpanded = Boolean(expandedMatrixRows[d.category]);
-                const isAboveAvg = d.displayValue >= analyticsStats.mean;
+          <div className="overflow-x-auto border border-[var(--border-subtle)] rounded-lg">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-b border-[var(--border-subtle)]">
+                <tr>
+                  <th className="py-2 px-3">{humanizeColumnLabel(categoryCol, 'sentence')}</th>
+                  <th className="py-2 px-3 text-right">{humanizeColumnLabel(calcResult.label, 'sentence')}</th>
+                  <th className="py-2 px-3 w-28">Data Bar</th>
+                  <th className="py-2 px-3 w-20 text-center">Sparkline</th>
+                  <th className="py-2 px-3 text-right">Share</th>
+                  <th className="py-2 px-3 text-right">vs Avg</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
+                {chartData.slice(0, 10).map((d) => {
+                  const pct = (d.displayValue / totalSum) * 100;
+                  const barW = Math.min(100, Math.max(4, (d.displayValue / maxRowVal) * 100));
+                  const isExpanded = Boolean(expandedMatrixRows[d.category]);
+                  const isAboveAvg = d.displayValue >= analyticsStats.mean;
+                  const sparkSeries =
+                    d.rawValues.length >= 2
+                      ? d.rawValues.slice(-8)
+                      : [d.displayValue * 0.85, d.displayValue];
+                  const spMin = Math.min(...sparkSeries);
+                  const spMax = Math.max(...sparkSeries);
+                  const spSpan = Math.max(1e-6, spMax - spMin);
+                  const sparkPath = sparkSeries
+                    .map((v, si) => {
+                      const sx = (si / Math.max(1, sparkSeries.length - 1)) * 52 + 2;
+                      const sy = 16 - ((v - spMin) / spSpan) * 12;
+                      return `${si === 0 ? 'M' : 'L'} ${sx.toFixed(1)} ${sy.toFixed(1)}`;
+                    })
+                    .join(' ');
 
-                return (
-                  <React.Fragment key={d.category}>
-                    <tr
-                      onClick={() => {
-                        if (visualType === 'matrix') {
-                          setExpandedMatrixRows((prev) => ({
-                            ...prev,
-                            [d.category]: !prev[d.category],
-                          }));
-                        }
-                        onCategorySelect?.(d.category);
-                      }}
-                      className="hover:bg-[var(--bg-elevated)] cursor-pointer"
-                    >
-                      <td className="py-2 px-3 font-medium text-[var(--text-primary)] flex items-center gap-1.5">
-                        {visualType === 'matrix' &&
-                          (isExpanded ? (
-                            <ChevronDown className="w-3.5 h-3.5 text-[var(--accent)]" />
-                          ) : (
-                            <ChevronRight className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-                          ))}
-                        <span className="truncate max-w-[180px]" title={d.category}>
-                          {d.category}
-                        </span>
-                      </td>
-                      <td className="py-2 px-3 text-right font-mono text-[var(--text-primary)]">
-                        {fmtCompact(d.displayValue)}
-                      </td>
-                      <td className="py-2 px-3">
-                        <div className="w-full h-2.5 rounded bg-[var(--bg-elevated)] overflow-hidden">
-                          <div
-                            className="h-full rounded"
+                  return (
+                    <React.Fragment key={d.category}>
+                      <tr
+                        onClick={() => {
+                          if (visualType === 'matrix') {
+                            setExpandedMatrixRows((prev) => ({
+                              ...prev,
+                              [d.category]: !prev[d.category],
+                            }));
+                          }
+                          onCategorySelect?.(d.category);
+                        }}
+                        className="hover:bg-[var(--bg-elevated)] cursor-pointer"
+                      >
+                        <td className="py-2 px-3 font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                          {visualType === 'matrix' &&
+                            (isExpanded ? (
+                              <ChevronDown className="w-3.5 h-3.5 text-[var(--accent)]" />
+                            ) : (
+                              <ChevronRight className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                            ))}
+                          <span className="truncate max-w-[160px]" title={d.category}>
+                            {d.category}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums text-[var(--text-primary)]">
+                          {fmtCompact(d.displayValue)}
+                        </td>
+                        <td className="py-2 px-3">
+                          <div className="w-full h-2.5 rounded bg-[var(--bg-elevated)] overflow-hidden">
+                            <div
+                              className="h-full rounded"
+                              style={{
+                                width: `${barW}%`,
+                                background: isAboveAvg ? 'var(--chart-1)' : 'var(--chart-4)',
+                              }}
+                            />
+                          </div>
+                        </td>
+                        <td className="py-2 px-3 text-center">
+                          <svg
+                            viewBox="0 0 56 18"
+                            className="w-14 h-4 inline-block"
+                            aria-label={`Sparkline for ${d.category}`}
+                            data-testid="table-inline-sparkline"
+                          >
+                            <path
+                              d={sparkPath}
+                              fill="none"
+                              stroke={isAboveAvg ? 'var(--chart-1)' : 'var(--chart-4)'}
+                              strokeWidth={1.6}
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </svg>
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums text-[var(--text-secondary)]">
+                          {pct.toFixed(1)}%
+                        </td>
+                        <td className="py-2 px-3 text-right whitespace-nowrap">
+                          <span
+                            className="inline-flex items-center gap-1 text-[11px] font-medium"
                             style={{
-                              width: `${barW}%`,
-                              background: isAboveAvg ? 'var(--chart-1)' : 'var(--chart-4)',
+                              color: isAboveAvg ? 'var(--success)' : 'var(--warning)',
                             }}
-                          />
-                        </div>
-                      </td>
-                      <td className="py-2 px-3 text-right font-mono text-[var(--text-secondary)]">
-                        {pct.toFixed(1)}%
-                      </td>
-                      <td className="py-2 px-3 text-center">
-                        <span
-                          className="inline-block w-2.5 h-2.5 rounded-full"
-                          style={{
-                            background: isAboveAvg ? 'var(--success)' : 'var(--warning)',
-                          }}
-                          title={isAboveAvg ? 'Above period mean' : 'Below period mean'}
-                        />
-                      </td>
-                    </tr>
-                    {visualType === 'matrix' && isExpanded && (
-                      <tr className="bg-[var(--bg-elevated)]/40 text-[11px] text-[var(--text-secondary)]">
-                        <td className="py-1.5 pl-8 pr-3">
-                          ↳ Sub-segment average ({d.count} records)
-                        </td>
-                        <td className="py-1.5 px-3 text-right font-mono">
-                          {fmtCompact(d.displayValue / Math.max(1, d.count))}
-                        </td>
-                        <td className="py-1.5 px-3" colSpan={3}>
-                          Drill-down detail for {d.category}
+                          >
+                            {isAboveAvg ? '▲ Above' : '▼ Below'}
+                          </span>
                         </td>
                       </tr>
-                    )}
-                  </React.Fragment>
-                );
-              })}
-            </tbody>
-            <tfoot className="bg-[var(--bg-elevated)] font-semibold text-[var(--text-primary)] border-t border-[var(--border-subtle)]">
-              <tr>
-                <td className="py-2 px-3">Grand Total ({chartData.length} groups)</td>
-                <td className="py-2 px-3 text-right font-mono">{fmtCompact(totalSum)}</td>
-                <td className="py-2 px-3" />
-                <td className="py-2 px-3 text-right font-mono">100.0%</td>
-                <td className="py-2 px-3" />
-              </tr>
-            </tfoot>
-          </table>
+                      {visualType === 'matrix' && isExpanded && (
+                        <tr className="bg-[var(--bg-elevated)]/40 text-[11px] text-[var(--text-secondary)]">
+                          <td className="py-1.5 pl-8 pr-3">
+                            ↳ Sub-segment average ({d.count} records)
+                          </td>
+                          <td className="py-1.5 px-3 text-right font-mono tabular-nums">
+                            {fmtCompact(d.displayValue / Math.max(1, d.count))}
+                          </td>
+                          <td className="py-1.5 px-3" colSpan={4}>
+                            Drill-down detail for {d.category}
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+              </tbody>
+              <tfoot className="bg-[var(--bg-elevated)] font-semibold text-[var(--text-primary)] border-t border-[var(--border-subtle)]">
+                <tr>
+                  <td className="py-2 px-3">Grand Total ({chartData.length} groups)</td>
+                  <td className="py-2 px-3 text-right font-mono tabular-nums">{fmtCompact(totalSum)}</td>
+                  <td className="py-2 px-3" />
+                  <td className="py-2 px-3" />
+                  <td className="py-2 px-3 text-right font-mono tabular-nums">100.0%</td>
+                  <td className="py-2 px-3" />
+                </tr>
+              </tfoot>
+            </table>
+          </div>
         </div>
-      </div>
+      </VisualActionMenu>
     );
   }
 
@@ -1556,11 +1843,15 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
   const svgW = 660;
   const svgH = 264;
   const padL = useHorizontalBar ? 140 : 54;
-  const padR = 26;
+  const padR = visualType === 'combo' ? 54 : 26;
   const padT = 26;
   const padB = 42;
   const plotW = svgW - padL - padR;
   const plotH = svgH - padT - padB;
+  const maxSecondaryVal = Math.max(
+    ...plottedPoints.map((p) => p.secondaryValue),
+    1
+  );
   const chartTitleText =
     title ||
     `${activeCalc === 'none' ? humanizeColumnLabel(metricCol, 'sentence') : calcResult.label} by ${humanizeColumnLabel(categoryCol, 'lower')}`;
@@ -1583,8 +1874,19 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
   };
 
   return (
+    <VisualActionMenu
+      title={chartTitleText}
+      visualType={visualType}
+      categoryCol={categoryCol}
+      metricCol={metricCol}
+      secondaryMetricCol={secondaryMetricCol}
+      groupCol={groupCol}
+      dataRows={actionMenuRows}
+      onDrillDown={(cat) => cat && onCategorySelect?.(cat)}
+      className="h-full"
+    >
     <div
-      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 flex flex-col justify-between gap-3 relative h-full"
+      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 pr-11 flex flex-col justify-between gap-3 relative h-full"
       data-testid={`chart-studio-visual-${visualType}`}
     >
       {/* Header & Optional Visual Calc / Analytics Pane Controls */}
@@ -1596,6 +1898,20 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
           >
             {chartTitleText}
           </h3>
+          {visualType === 'combo' && (
+            <div className="flex flex-wrap items-center gap-3 mt-0.5 text-[11px] text-[var(--text-secondary)]">
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-xs inline-block bg-[var(--chart-1)]" />
+                <span>{humanizeColumnLabel(metricCol, 'sentence')} (left axis)</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-3 h-0.5 inline-block bg-[var(--chart-2)]" />
+                <span>
+                  {humanizeColumnLabel(secondaryMetricCol || metricCol, 'sentence')} (right axis)
+                </span>
+              </span>
+            </div>
+          )}
           {subtitle ? (
             <p className="text-xs text-[var(--text-secondary)] break-words" title={subtitle}>
               {subtitle}
@@ -1969,6 +2285,18 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
                     >
                       {fmtCompact(maxPlottedVal * t)}
                     </text>
+                    {visualType === 'combo' && (
+                      <text
+                        x={padL + plotW + 8}
+                        y={y + 3.5}
+                        textAnchor="start"
+                        fill="var(--chart-2)"
+                        fontSize={10}
+                        data-testid="combo-right-y-axis"
+                      >
+                        {fmtCompact(maxSecondaryVal * t)}
+                      </text>
+                    )}
                   </g>
                 );
               })}
@@ -2030,12 +2358,10 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
                 </g>
               )}
 
-              {/* Bars for Column, Clustered, Stacked, Combo */}
+              {/* Bars for Column, Clustered, Combo */}
               {(visualType === 'column' ||
                 visualType === 'clustered_bar' ||
-                visualType === 'stacked_bar' ||
-                visualType === 'combo' ||
-                visualType === 'histogram') &&
+                visualType === 'combo') &&
                 plottedPoints.map((pt, idx) => {
                   const colStep = plotW / Math.max(1, plottedPoints.length);
                   const barW = Math.max(12, Math.min(58, colStep * 0.54));
@@ -2132,7 +2458,6 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
                 visualType === 'area' ||
                 visualType === 'area_stacked' ||
                 visualType === 'area_100' ||
-                visualType === 'ribbon' ||
                 visualType === 'combo') &&
                 (() => {
                   const coords = plottedPoints.map((pt, idx) => {
@@ -2140,10 +2465,11 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
                     const x = padL + idx * colStep + colStep / 2;
                     const val =
                       visualType === 'combo' ? pt.secondaryValue : pt.displayValue;
+                    const denom = visualType === 'combo' ? maxSecondaryVal : maxPlottedVal;
                     const y =
                       padT +
                       plotH -
-                      Math.min(1, Math.max(0, val / maxPlottedVal)) * plotH;
+                      Math.min(1, Math.max(0, val / denom)) * plotH;
                     return { x, y, pt, val };
                   });
 
@@ -2307,6 +2633,7 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
         </svg>
       </div>
     </div>
+    </VisualActionMenu>
   );
 };
 
