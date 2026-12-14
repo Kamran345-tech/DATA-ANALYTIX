@@ -23,6 +23,9 @@ import {
   applyVisualCalculation,
   computeAnalyticsPaneStats,
   computeKeyInfluencers,
+  computeRealSparklineSeries,
+  computeWaterfallBridge,
+  detectFunnelStageColumn,
   generateSmartNarrative,
 } from '../../engine/chartStudioEngine';
 import {
@@ -82,6 +85,7 @@ export interface ChartStudioVisualProps {
   geoScope?: GeoScopeId;
   selectedCategory?: string | null;
   onCategorySelect?: (categoryValue: string) => void;
+  onSwitchVisualType?: (nextType: ChartStudioVisualType) => void;
   showControls?: boolean;
   missingColumnMessage?: string;
 }
@@ -114,7 +118,7 @@ function toNum(v: unknown): number {
 }
 
 export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
-  visualType,
+  visualType: visualTypeProp,
   rows,
   categoryCol,
   metricCol,
@@ -130,6 +134,7 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
   favorableDirection = 'up',
   prevPeriodDeltaPct = null,
   onSetTargetRequest,
+  onSwitchVisualType,
   title,
   subtitle,
   height = 310,
@@ -142,6 +147,16 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
   showControls = false,
   missingColumnMessage,
 }) => {
+  const [overrideVisualType, setOverrideVisualType] = useState<ChartStudioVisualType | null>(null);
+  React.useEffect(() => {
+    setOverrideVisualType(null);
+  }, [visualTypeProp]);
+  const visualType: ChartStudioVisualType = overrideVisualType ?? visualTypeProp;
+
+  const [inlineTarget, setInlineTarget] = useState<number | null>(null);
+  const [isEditingTarget, setIsEditingTarget] = useState(false);
+  const [targetDraft, setTargetDraft] = useState('');
+
   const [localCalc, setLocalCalc] = useState<VisualCalculationType>(visualCalc);
   const [localAnalytics, setLocalAnalytics] = useState<AnalyticsPaneConfig>(
     analyticsPane || {
@@ -218,7 +233,7 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
     for (const r of rows) {
       const cat = String(r[categoryCol] ?? 'Uncategorized').trim() || 'Uncategorized';
       const v1 = toNum(r[metricCol]);
-      const v2 = secondaryMetricCol ? toNum(r[secondaryMetricCol]) : Math.round(v1 * 0.85);
+      const v2 = secondaryMetricCol ? toNum(r[secondaryMetricCol]) : 1;
       const sz = sizeCol ? toNum(r[sizeCol]) : 1;
 
       const existing = groups.get(cat);
@@ -339,11 +354,21 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
       const candidate =
         visualType === 'stacked_bar'
           ? p.displayValue + p.secondaryValue
+          : visualType === 'combo'
+          ? p.displayValue
           : Math.max(p.displayValue, secondaryMetricCol ? p.secondaryValue : 0);
       if (candidate > m) m = candidate;
     }
     return m;
   }, [plottedPoints, visualType, secondaryMetricCol]);
+
+  // Helper data rows for VisualActionMenu across all visuals
+  const actionMenuRows: VisualActionDataRow[] = chartData.map((d) => ({
+    category: d.category,
+    value: d.displayValue,
+    secondaryValue: secondaryMetricCol ? d.secondaryValue : undefined,
+    sharePct: (d.displayValue / totalSum) * 100,
+  }));
 
   if (smallMultipleGroups && smallMultipleGroups.length > 1) {
     const visiblePanels = showAllSmallMultiples
@@ -812,244 +837,369 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
     );
   }
 
-  // B2: WATERFALL CHART (with Bridge Summary Strip so zero orphan empty space)
+  // B2: WATERFALL CHART (True floating-bar SVG bridge: Start + Contributions === End)
   if (visualType === 'waterfall') {
-    let running = 0;
-    const steps = chartData.slice(0, 8).map((d, idx) => {
-      const prev = idx > 0 ? chartData[idx - 1].displayValue : 0;
-      const delta = idx === 0 ? d.displayValue : d.displayValue - prev;
-      running += delta;
-      return {
+    const bridge = computeWaterfallBridge(
+      chartData.slice(0, 7).map((d) => ({
         label: d.category,
-        rawVal: d.displayValue,
-        count: d.count,
-        delta,
-        runningTotal: running,
-        isPositive: delta >= 0,
-      };
-    });
-    const maxAbs = Math.max(
-      ...steps.map((s) => Math.max(Math.abs(s.runningTotal), Math.abs(s.delta))),
-      1
+        value: d.displayValue,
+      }))
     );
-    const waterfallTitle = title || `Waterfall bridge: ${humanizeColumnLabel(metricCol, 'lower')} by ${humanizeColumnLabel(categoryCol, 'lower')}`;
+    const waterfallTitle =
+      title ||
+      `Waterfall bridge: ${humanizeColumnLabel(metricCol, 'lower')} by ${humanizeColumnLabel(
+        categoryCol,
+        'lower'
+      )}`;
     const sortedByVal = [...chartData].sort((a, b) => b.displayValue - a.displayValue);
     const topDriver = sortedByVal[0];
     const bottomDriver = sortedByVal[sortedByVal.length - 1] || topDriver;
-    const spreadVal = (topDriver?.displayValue || 0) - (bottomDriver?.displayValue || 0);
+
+    // SVG floating bridge geometry
+    const wfW = 640;
+    const wfH = 224;
+    const wfPadL = 56;
+    const wfPadR = 20;
+    const wfPadT = 26;
+    const wfPadB = 46;
+    const wfPlotW = wfW - wfPadL - wfPadR;
+    const wfPlotH = wfH - wfPadT - wfPadB;
+    const allBounds = bridge.steps.flatMap((s) => [s.from, s.to]);
+    const minVal = Math.min(0, ...allBounds);
+    const maxVal = Math.max(1, ...allBounds);
+    const range = Math.max(1e-6, maxVal - minVal);
+    const yScale = (v: number) => wfPadT + wfPlotH - ((v - minVal) / range) * wfPlotH;
+    const zeroY = yScale(0);
+    const stepW = wfPlotW / Math.max(1, bridge.steps.length);
+    const barW = Math.max(18, Math.min(54, stepW * 0.56));
 
     return (
-      <div
-        className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 flex flex-col justify-between gap-3 h-full"
-        data-testid="visual-waterfall"
+      <VisualActionMenu
+        title={waterfallTitle}
+        visualType={visualType}
+        categoryCol={categoryCol}
+        metricCol={metricCol}
+        dataRows={actionMenuRows}
+        onDrillDown={(cat) => cat && onCategorySelect?.(cat)}
+        className="h-full"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3
-              className="text-sm font-semibold text-[var(--text-primary)]"
-              title={`${waterfallTitle} (raw columns: ${metricCol} by ${categoryCol})`}
-            >
-              {waterfallTitle}
-            </h3>
-            <p className="text-xs text-[var(--text-secondary)]">
-              Sequential variance bridge across {steps.length} segments • Portfolio total{' '}
-              <strong className="font-mono text-[var(--text-primary)]">{fmtCompact(totalSum)}</strong>
-            </p>
-          </div>
-          <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
-            Terminal: {fmtCompact(running)}
-          </span>
-        </div>
-
-        <div className="space-y-2 py-1" role="list">
-          {steps.map((s, idx) => {
-            const widthPct = Math.min(100, Math.max(8, (Math.abs(s.delta) / maxAbs) * 100));
-            const sharePct = (s.rawVal / totalSum) * 100;
-            return (
-              <div
-                key={s.label}
-                role="listitem"
-                onClick={() => onCategorySelect?.(s.label)}
-                className="grid grid-cols-12 items-center gap-2 text-xs rounded-lg p-1.5 hover:bg-[var(--bg-elevated)]/50 cursor-pointer transition-colors"
-              >
-                <div className="col-span-4 min-w-0">
-                  <div
-                    className="truncate font-medium text-[var(--text-primary)]"
-                    title={s.label}
-                  >
-                    {s.label}
-                  </div>
-                  <div className="text-[10px] text-[var(--text-secondary)]">
-                    {s.count} records • {sharePct.toFixed(1)}% share
-                  </div>
-                </div>
-                <div className="col-span-5 h-5 rounded-md bg-[var(--bg-elevated)] relative overflow-hidden flex items-center px-1.5">
-                  <div
-                    className="h-3.5 rounded-sm"
-                    style={{
-                      width: `${widthPct}%`,
-                      background:
-                        idx === 0
-                          ? 'var(--chart-1)'
-                          : s.isPositive
-                          ? 'var(--success)'
-                          : 'var(--danger)',
-                    }}
-                  />
-                </div>
-                <div className="col-span-3 text-right font-mono">
-                  <span
-                    className="font-semibold"
-                    style={{
-                      color:
-                        idx === 0
-                          ? 'var(--text-primary)'
-                          : s.isPositive
-                          ? 'var(--success)'
-                          : 'var(--danger)',
-                    }}
-                  >
-                    {s.delta >= 0 ? '+' : ''}
-                    {fmtCompact(s.delta)}
-                  </span>{' '}
-                  <span className="text-[10px] text-[var(--text-secondary)]">
-                    ({fmtCompact(s.runningTotal)})
-                  </span>
-                </div>
-              </div>
-            );
-          })}
-          <div className="grid grid-cols-12 items-center gap-2 text-xs pt-2 border-t border-[var(--border-subtle)] font-semibold px-1.5">
-            <div className="col-span-4 text-[var(--text-primary)]" title="Net Bridge Total">
-              Net Bridge Total
-            </div>
-            <div className="col-span-5 h-5 rounded-md bg-[var(--bg-elevated)] overflow-hidden flex items-center px-1.5">
-              <div
-                className="h-3.5 rounded-sm bg-[var(--accent)]"
-                style={{
-                  width: `${Math.min(100, Math.max(12, (Math.abs(running) / maxAbs) * 100))}%`,
-                }}
-              />
-            </div>
-            <div className="col-span-3 text-right font-mono text-[var(--text-primary)]">
-              {fmtCompact(running)}
-            </div>
-          </div>
-        </div>
-
-        {/* 4-Metric Bridge Summary Strip so card height is balanced and rich */}
         <div
-          className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-[var(--border-subtle)]/70 text-xs"
-          data-testid="waterfall-bridge-summary"
+          className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 pr-11 flex flex-col gap-3"
+          data-testid="visual-waterfall"
         >
-          <div className="rounded-lg bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)] p-2">
-            <div className="text-[10px] uppercase tracking-wider text-[var(--text-secondary)]">
-              Leading Segment
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
+              <h3
+                className="text-sm font-semibold text-[var(--text-primary)] line-clamp-2 leading-snug"
+                title={`${waterfallTitle} (raw columns: ${metricCol} by ${categoryCol})`}
+              >
+                {waterfallTitle}
+              </h3>
+              <p className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
+                Start ({fmtCompact(bridge.start)}){' '}
+                {bridge.contributionsSum >= 0 ? '+' : '−'}{' '}
+                {fmtCompact(Math.abs(bridge.contributionsSum))} ={' '}
+                <strong className="font-mono text-[var(--text-primary)]">
+                  {fmtCompact(bridge.end)}
+                </strong>
+              </p>
             </div>
-            <div
-              className="font-semibold text-[var(--text-primary)] truncate mt-0.5"
-              title={topDriver?.category || 'N/A'}
+            <span
+              className="text-[11px] font-mono tabular-nums px-2.5 py-0.5 rounded-[var(--radius-pill)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] shrink-0"
+              data-testid="waterfall-total-badge"
             >
-              {topDriver?.category || 'N/A'}
-            </div>
-            <div className="font-mono text-[11px] text-[var(--accent)]">
-              {fmtCompact(topDriver?.displayValue || 0)}
-            </div>
+              Total: {fmtCompact(bridge.end)}
+            </span>
           </div>
-          <div className="rounded-lg bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)] p-2">
-            <div className="text-[10px] uppercase tracking-wider text-[var(--text-secondary)]">
-              Trailing Segment
-            </div>
-            <div
-              className="font-semibold text-[var(--text-primary)] truncate mt-0.5"
-              title={bottomDriver?.category || 'N/A'}
+
+          <div className="w-full overflow-x-auto">
+            <svg
+              viewBox={`0 0 ${wfW} ${wfH}`}
+              className="w-full min-w-[380px] h-auto"
+              role="img"
+              aria-label={waterfallTitle}
+              data-testid="waterfall-svg-bridge"
             >
-              {bottomDriver?.category || 'N/A'}
-            </div>
-            <div className="font-mono text-[11px] text-[var(--text-secondary)]">
-              {fmtCompact(bottomDriver?.displayValue || 0)}
-            </div>
+              {/* Horizontal grid lines */}
+              {[0, 0.25, 0.5, 0.75, 1].map((t) => {
+                const val = minVal + range * t;
+                const gy = yScale(val);
+                return (
+                  <g key={t}>
+                    <line
+                      x1={wfPadL}
+                      y1={gy}
+                      x2={wfPadL + wfPlotW}
+                      y2={gy}
+                      stroke="var(--border-subtle)"
+                      strokeDasharray="3 3"
+                      opacity={0.7}
+                    />
+                    <text
+                      x={wfPadL - 8}
+                      y={gy + 3.5}
+                      textAnchor="end"
+                      fill="var(--text-secondary)"
+                      fontSize={10}
+                    >
+                      {fmtCompact(val)}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {/* Baseline zero line */}
+              <line
+                x1={wfPadL}
+                y1={zeroY}
+                x2={wfPadL + wfPlotW}
+                y2={zeroY}
+                stroke="var(--border-strong)"
+                strokeWidth={1.2}
+              />
+
+              {/* Bridge steps + dashed connectors */}
+              {bridge.steps.map((s, idx) => {
+                const x = wfPadL + idx * stepW + (stepW - barW) / 2;
+                const yTop = yScale(Math.max(s.from, s.to));
+                const yBot = yScale(Math.min(s.from, s.to));
+                const h = Math.max(3, yBot - yTop);
+                const fill =
+                  s.kind === 'total'
+                    ? 'var(--accent)'
+                    : s.kind === 'start'
+                    ? 'var(--chart-2)'
+                    : s.delta >= 0
+                    ? 'var(--success)'
+                    : 'var(--danger)';
+                const nextStep = bridge.steps[idx + 1];
+                const connY = yScale(s.to);
+                const shortLabel =
+                  s.label.length > 11 ? `${s.label.slice(0, 10)}…` : s.label;
+
+                return (
+                  <g
+                    key={`${s.label}-${idx}`}
+                    onClick={() => s.kind !== 'total' && onCategorySelect?.(s.label)}
+                    className={s.kind !== 'total' ? 'cursor-pointer' : undefined}
+                    data-testid={`waterfall-step-${s.kind}`}
+                  >
+                    <title>{`${s.label}: ${s.kind === 'total' ? fmtCompact(s.to) : `${s.delta >= 0 ? '+' : ''}${fmtCompact(s.delta)} (running ${fmtCompact(s.to)})`}`}</title>
+                    {nextStep && (
+                      <line
+                        x1={x + barW}
+                        y1={connY}
+                        x2={wfPadL + (idx + 1) * stepW + (stepW - barW) / 2}
+                        y2={connY}
+                        stroke="var(--text-muted)"
+                        strokeWidth={1}
+                        strokeDasharray="3 2"
+                      />
+                    )}
+                    <rect
+                      x={x}
+                      y={yTop}
+                      width={barW}
+                      height={h}
+                      rx={4}
+                      fill={fill}
+                      opacity={0.94}
+                    />
+                    <text
+                      x={x + barW / 2}
+                      y={Math.max(wfPadT + 8, yTop - 6)}
+                      textAnchor="middle"
+                      fill="var(--text-primary)"
+                      fontSize={9.5}
+                      fontWeight={600}
+                    >
+                      {s.kind === 'total' || s.kind === 'start'
+                        ? fmtCompact(s.to)
+                        : `${s.delta >= 0 ? '+' : ''}${fmtCompact(s.delta)}`}
+                    </text>
+                    <text
+                      x={x + barW / 2}
+                      y={wfPadT + wfPlotH + 16}
+                      textAnchor="middle"
+                      fill="var(--text-secondary)"
+                      fontSize={10}
+                    >
+                      {shortLabel}
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
           </div>
-          <div className="rounded-lg bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)] p-2">
-            <div className="text-[10px] uppercase tracking-wider text-[var(--text-secondary)]">
-              Segment Spread
+
+          <div
+            className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-[var(--border-subtle)] text-xs"
+            data-testid="waterfall-bridge-summary"
+          >
+            <div className="rounded-[var(--radius-sm)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-2">
+              <div className="text-[11px] text-[var(--text-secondary)]">Start</div>
+              <div className="font-mono tabular-nums font-semibold text-[var(--text-primary)] mt-0.5">
+                {fmtCompact(bridge.start)}
+              </div>
             </div>
-            <div className="font-mono font-semibold text-[var(--text-primary)] mt-0.5">
-              {fmtCompact(spreadVal)}
+            <div className="rounded-[var(--radius-sm)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-2">
+              <div className="text-[11px] text-[var(--text-secondary)]">Net contributions</div>
+              <div
+                className="font-mono tabular-nums font-semibold mt-0.5"
+                style={{
+                  color: bridge.contributionsSum >= 0 ? 'var(--success)' : 'var(--danger)',
+                }}
+              >
+                {bridge.contributionsSum >= 0 ? '+' : ''}
+                {fmtCompact(bridge.contributionsSum)}
+              </div>
             </div>
-            <div className="text-[10px] text-[var(--text-secondary)]">Max minus Min</div>
-          </div>
-          <div className="rounded-lg bg-[var(--bg-elevated)]/50 border border-[var(--border-subtle)] p-2">
-            <div className="text-[10px] uppercase tracking-wider text-[var(--text-secondary)]">
-              Segment Mean
+            <div className="rounded-[var(--radius-sm)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-2">
+              <div className="text-[11px] text-[var(--text-secondary)]">Leading segment</div>
+              <div
+                className="font-semibold text-[var(--text-primary)] truncate mt-0.5"
+                title={topDriver?.category || 'N/A'}
+              >
+                {topDriver?.category || 'N/A'}
+              </div>
             </div>
-            <div className="font-mono font-semibold text-[var(--text-primary)] mt-0.5">
-              {fmtCompact(analyticsStats.mean)}
-            </div>
-            <div className="text-[10px] text-[var(--text-secondary)]">
-              Across {chartData.length} groups
+            <div className="rounded-[var(--radius-sm)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-2">
+              <div className="text-[11px] text-[var(--text-secondary)]">Trailing segment</div>
+              <div
+                className="font-semibold text-[var(--text-primary)] truncate mt-0.5"
+                title={bottomDriver?.category || 'N/A'}
+              >
+                {bottomDriver?.category || 'N/A'}
+              </div>
             </div>
           </div>
         </div>
-      </div>
+      </VisualActionMenu>
     );
   }
 
-  // B3: FUNNEL VISUAL
+  // B3: FUNNEL VISUAL (Guarded: only renders conversion funnel for real ordered stage columns)
   if (visualType === 'funnel') {
+    const stageCheck = detectFunnelStageColumn(rows, categoryCol);
+    const funnelTitle =
+      title ||
+      `Stage conversion funnel: ${humanizeColumnLabel(metricCol, 'lower')}`;
+
+    if (!stageCheck.isStageColumn) {
+      return (
+        <VisualActionMenu
+          title={funnelTitle}
+          visualType={visualType}
+          categoryCol={categoryCol}
+          metricCol={metricCol}
+          dataRows={actionMenuRows}
+          className="h-auto"
+        >
+          <div
+            className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 pr-11 flex flex-col gap-3"
+            data-testid="funnel-stage-guard"
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-[var(--warning)] shrink-0 mt-0.5" />
+              <div className="space-y-1 min-w-0">
+                <h3
+                  className="text-sm font-semibold text-[var(--text-primary)] line-clamp-2"
+                  title={funnelTitle}
+                >
+                  Funnel requires an ordered stage column
+                </h3>
+                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                  {stageCheck.reason} Showing "{humanizeColumnLabel(categoryCol, 'lower')}" as a
+                  conversion funnel would imply sequential drop-off between independent categories.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
+              <span className="text-xs text-[var(--text-muted)]">
+                Recommended for "{humanizeColumnLabel(categoryCol, 'lower')}": Horizontal bar chart
+              </span>
+              <button
+                type="button"
+                data-testid="funnel-switch-to-bar-btn"
+                onClick={() => {
+                  onSwitchVisualType?.('bar');
+                  setOverrideVisualType('bar');
+                }}
+                className="px-3.5 py-1.5 rounded-[var(--radius-pill)] bg-[var(--accent)] text-[var(--text-on-accent)] text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap"
+              >
+                Switch to Horizontal Bar
+              </button>
+            </div>
+          </div>
+        </VisualActionMenu>
+      );
+    }
+
     const stages = [...chartData].sort((a, b) => b.displayValue - a.displayValue).slice(0, 7);
     const topVal = stages[0]?.displayValue || 1;
-    const funnelTitle = title || `Stage Conversion Funnel: ${metricCol}`;
 
     return (
-      <div
-        className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 flex flex-col justify-between gap-3 h-full"
-        data-testid="visual-funnel"
+      <VisualActionMenu
+        title={funnelTitle}
+        visualType={visualType}
+        categoryCol={categoryCol}
+        metricCol={metricCol}
+        dataRows={actionMenuRows}
+        onDrillDown={(cat) => cat && onCategorySelect?.(cat)}
+        className="h-full"
       >
-        <div>
-          <h3 className="text-sm font-semibold text-[var(--text-primary)]" title={funnelTitle}>
-            {funnelTitle}
-          </h3>
-          <p className="text-xs text-[var(--text-secondary)]">
-            Stage-to-stage conversion rate and cumulative retention from top stage
-          </p>
-        </div>
+        <div
+          className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 pr-11 flex flex-col justify-between gap-3 h-full"
+          data-testid="visual-funnel"
+        >
+          <div>
+            <h3
+              className="text-sm font-semibold text-[var(--text-primary)] line-clamp-2"
+              title={funnelTitle}
+            >
+              {funnelTitle}
+            </h3>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Stage-to-stage conversion rate and cumulative retention from top stage
+            </p>
+          </div>
 
-        <div className="space-y-2 flex-1 flex flex-col justify-around" role="list">
-          {stages.map((st, idx) => {
-            const widthPct = Math.max(14, Math.min(100, (st.displayValue / topVal) * 100));
-            const prevVal = idx > 0 ? stages[idx - 1].displayValue : st.displayValue;
-            const stepConvPct = prevVal > 0 ? (st.displayValue / prevVal) * 100 : 100;
-            return (
-              <div key={st.category} role="listitem" className="space-y-1">
-                <div className="flex items-center justify-between text-xs">
-                  <span
-                    className="font-medium text-[var(--text-primary)] truncate"
-                    title={`${idx + 1}. ${st.category}`}
-                  >
-                    {idx + 1}. {st.category}
-                  </span>
-                  <span className="font-mono text-[var(--text-secondary)]">
-                    <strong className="text-[var(--text-primary)]">
-                      {fmtCompact(st.displayValue)}
-                    </strong>{' '}
-                    ({idx === 0 ? '100% entry' : `${stepConvPct.toFixed(1)}% step conv.`})
-                  </span>
+          <div className="space-y-2 flex-1 flex flex-col justify-around" role="list">
+            {stages.map((st, idx) => {
+              const widthPct = Math.max(14, Math.min(100, (st.displayValue / topVal) * 100));
+              const prevVal = idx > 0 ? stages[idx - 1].displayValue : st.displayValue;
+              const stepConvPct = prevVal > 0 ? (st.displayValue / prevVal) * 100 : 100;
+              return (
+                <div key={st.category} role="listitem" className="space-y-1">
+                  <div className="flex items-center justify-between text-xs gap-2">
+                    <span
+                      className="font-medium text-[var(--text-primary)] truncate"
+                      title={`${idx + 1}. ${st.category}`}
+                    >
+                      {idx + 1}. {st.category}
+                    </span>
+                    <span className="font-mono tabular-nums text-[var(--text-secondary)] shrink-0">
+                      <strong className="text-[var(--text-primary)]">
+                        {fmtCompact(st.displayValue)}
+                      </strong>{' '}
+                      ({idx === 0 ? '100% entry' : `${stepConvPct.toFixed(1)}% conv.`})
+                    </span>
+                  </div>
+                  <div className="w-full flex justify-center bg-[var(--bg-elevated)] rounded-lg p-1">
+                    <div
+                      className="h-5 rounded-md transition-all"
+                      style={{
+                        width: `${widthPct}%`,
+                        background: CHART_TOKEN_PALETTE[idx % CHART_TOKEN_PALETTE.length],
+                      }}
+                    />
+                  </div>
                 </div>
-                <div className="w-full flex justify-center bg-[var(--bg-elevated)] rounded-lg p-1">
-                  <div
-                    className="h-5 rounded-md transition-all"
-                    style={{
-                      width: `${widthPct}%`,
-                      background: CHART_TOKEN_PALETTE[idx % CHART_TOKEN_PALETTE.length],
-                    }}
-                  />
-                </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
-      </div>
+      </VisualActionMenu>
     );
   }
 
@@ -1154,14 +1304,6 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
       </VisualActionMenu>
     );
   }
-
-  // Helper data rows for VisualActionMenu across all advanced visuals
-  const actionMenuRows: VisualActionDataRow[] = chartData.map((d) => ({
-    category: d.category,
-    value: d.displayValue,
-    secondaryValue: secondaryMetricCol ? d.secondaryValue : undefined,
-    sharePct: (d.displayValue / totalSum) * 100,
-  }));
 
   // PHASE A ADVANCED VISUALS: Pareto, Histogram, True Box Plot, Stacked & 100% Stacked, Ribbon, Sankey, Multi-Mode Heatmaps
   if (visualType === 'pareto') {
@@ -1390,7 +1532,7 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
     );
   }
 
-  // B7: GAUGE / BULLET / KPI VISUAL / SCORECARD (uses evaluateUnifiedKpiStatus — NEVER invents currentTotal * 1.12)
+  // B7: GAUGE / BULLET / KPI VISUAL / SCORECARD (compact height, working inline Set target, neutral "No target" when unset)
   if (
     visualType === 'gauge' ||
     visualType === 'bullet' ||
@@ -1400,6 +1542,8 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
     visualType === 'multi_card'
   ) {
     const currentTotal = chartData.reduce((a, b) => a + b.displayValue, 0);
+    const effectiveTargetValue = inlineTarget !== null ? inlineTarget : targetValue;
+    const effectiveTargetSource = inlineTarget !== null ? 'user' : targetSource;
 
     // Compute real period delta from rows if prevPeriodDeltaPct was not explicitly passed
     let computedPeriodDelta = prevPeriodDeltaPct;
@@ -1428,8 +1572,11 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
       kpiId: metricCol,
       actualValue: currentTotal,
       favorableDirection,
-      packTarget: typeof targetValue === 'number' && targetValue > 0 ? targetValue : null,
-      explicitTargetSource: targetSource,
+      packTarget:
+        typeof effectiveTargetValue === 'number' && effectiveTargetValue > 0
+          ? effectiveTargetValue
+          : null,
+      explicitTargetSource: effectiveTargetSource,
       prevPeriodDeltaPct: computedPeriodDelta,
       comparisonMode: 'prev_period',
     });
@@ -1439,8 +1586,8 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
       unifiedGauge.targetValue !== null &&
       unifiedGauge.attainmentPct !== null;
     const attainmentPct = unifiedGauge.attainmentPct ?? 0;
-    const statusColor = unifiedGauge.statusColorToken;
-    const statusText = unifiedGauge.statusLabel;
+    const statusColor = hasRealTarget ? unifiedGauge.statusColorToken : 'var(--text-secondary)';
+    const statusText = hasRealTarget ? unifiedGauge.statusLabel : 'No target';
     const targetSourceLabel = unifiedGauge.targetSourceLabel || 'Target';
     const isPackBenchmark = unifiedGauge.targetSource === 'pack';
     const packBenchmarkTooltip = isPackBenchmark
@@ -1448,186 +1595,283 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
       : undefined;
     const gaugeTitle = title || `${humanizeColumnLabel(metricCol, 'sentence')} target attainment`;
 
-    return (
-      <div
-        className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 flex flex-col justify-between gap-3 h-full"
-        data-testid={`visual-${visualType}`}
-      >
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex items-start gap-2 min-w-0">
-            <Target className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
-            <h3
-              className="text-sm font-semibold text-[var(--text-primary)] leading-snug break-words"
-              title={`${gaugeTitle} (raw column: ${metricCol})`}
-            >
-              {gaugeTitle}
-            </h3>
-          </div>
-          {hasRealTarget ? (
-            <span
-              className="text-xs font-semibold px-2 py-0.5 rounded bg-[var(--bg-elevated)] shrink-0"
-              style={{ color: statusColor }}
-              data-testid="gauge-target-badge"
-              title={
-                unifiedGauge.benchmarkTooLowHint
-                  ? `${attainmentPct.toFixed(1)}% of target · ${unifiedGauge.benchmarkTooLowHint}`
-                  : `${attainmentPct.toFixed(1)}% of target`
-              }
-            >
-              {attainmentPct.toFixed(1)}% of target
-              {unifiedGauge.benchmarkTooLowHint ? ` · ${unifiedGauge.benchmarkTooLowHint}` : ''}
-            </span>
-          ) : unifiedGauge.deltaEv.hasDelta ? (
-            <span
-              className="text-xs font-semibold px-2 py-0.5 rounded bg-[var(--bg-elevated)] shrink-0 font-mono"
-              style={{ color: unifiedGauge.deltaEv.colorToken }}
-              data-testid="gauge-delta-badge"
-            >
-              {unifiedGauge.deltaEv.arrow} {unifiedGauge.deltaEv.textLabel}
-            </span>
-          ) : (
-            <span
-              className="text-xs font-medium px-2 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-secondary)] shrink-0"
-              data-testid="gauge-no-target-badge"
-            >
-              No target set
-            </span>
-          )}
-        </div>
+    const handleOpenTargetEditor = () => {
+      if (onSetTargetRequest) {
+        onSetTargetRequest();
+        return;
+      }
+      setTargetDraft(
+        effectiveTargetValue && effectiveTargetValue > 0
+          ? String(Math.round(effectiveTargetValue))
+          : String(Math.round(currentTotal))
+      );
+      setIsEditingTarget(true);
+    };
 
-        {visualType === 'gauge' ? (
-          <div className="flex items-center justify-around gap-4 py-2">
-            <svg viewBox="0 0 160 95" className="w-40 h-24">
-              <path
-                d="M 16 80 A 64 64 0 0 1 144 80"
-                fill="none"
-                stroke="var(--bg-elevated)"
-                strokeWidth="14"
-                strokeLinecap="round"
-              />
-              {hasRealTarget && (
+    const handleSaveInlineTarget = (e: React.FormEvent) => {
+      e.preventDefault();
+      const parsed = Number(targetDraft.replace(/[^0-9.-]/g, ''));
+      if (Number.isFinite(parsed) && parsed > 0) {
+        setInlineTarget(parsed);
+        setIsEditingTarget(false);
+      }
+    };
+
+    return (
+      <VisualActionMenu
+        title={gaugeTitle}
+        visualType={visualType}
+        categoryCol={categoryCol}
+        metricCol={metricCol}
+        dataRows={actionMenuRows}
+        className="h-auto"
+      >
+        <div
+          className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 pr-11 flex flex-col gap-3 h-auto"
+          data-testid={`visual-${visualType}`}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2 min-w-0">
+              <Target className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
+              <h3
+                className="text-sm font-semibold text-[var(--text-primary)] leading-snug line-clamp-2"
+                title={`${gaugeTitle} (raw column: ${metricCol})`}
+              >
+                {gaugeTitle}
+              </h3>
+            </div>
+            {hasRealTarget ? (
+              <span
+                className="text-xs font-semibold px-2.5 py-0.5 rounded-[var(--radius-pill)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shrink-0 tabular-nums"
+                style={{ color: statusColor }}
+                data-testid="gauge-target-badge"
+                title={
+                  unifiedGauge.benchmarkTooLowHint
+                    ? `${attainmentPct.toFixed(1)}% of target · ${unifiedGauge.benchmarkTooLowHint}`
+                    : `${attainmentPct.toFixed(1)}% of target`
+                }
+              >
+                {attainmentPct.toFixed(1)}% of target
+              </span>
+            ) : unifiedGauge.deltaEv.hasDelta ? (
+              <span
+                className="text-xs font-semibold px-2.5 py-0.5 rounded-[var(--radius-pill)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shrink-0 font-mono tabular-nums"
+                style={{ color: unifiedGauge.deltaEv.colorToken }}
+                data-testid="gauge-delta-badge"
+              >
+                {unifiedGauge.deltaEv.arrow} {unifiedGauge.deltaEv.textLabel}
+              </span>
+            ) : (
+              <span
+                className="text-xs font-medium px-2.5 py-0.5 rounded-[var(--radius-pill)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)] shrink-0"
+                data-testid="gauge-no-target-badge"
+              >
+                No target
+              </span>
+            )}
+          </div>
+
+          {visualType === 'gauge' ? (
+            <div className="flex flex-wrap items-center justify-between gap-4 py-1">
+              <svg viewBox="0 0 160 95" className="w-36 h-22 shrink-0">
                 <path
                   d="M 16 80 A 64 64 0 0 1 144 80"
                   fill="none"
-                  stroke={statusColor}
+                  stroke="var(--bg-elevated)"
                   strokeWidth="14"
                   strokeLinecap="round"
-                  strokeDasharray={`${Math.min(201, (attainmentPct / 100) * 201)} 201`}
                 />
-              )}
-              <circle cx="80" cy="80" r="4.5" fill="var(--text-primary)" />
-              <text
-                x="80"
-                y="64"
-                textAnchor="middle"
-                fill="var(--text-primary)"
-                fontSize="14"
-                fontWeight="700"
-              >
-                {fmtCompact(currentTotal)}
-              </text>
-            </svg>
-            <div className="text-xs space-y-1">
-              <div className="text-[var(--text-secondary)]">
-                Actual:{' '}
-                <strong className="text-[var(--text-primary)] font-mono">
-                  {fmtCompact(currentTotal)}
-                </strong>
-              </div>
-              <div
-                className={`text-[var(--text-secondary)] ${isPackBenchmark ? 'opacity-80' : ''}`}
-                title={packBenchmarkTooltip}
-              >
-                {hasRealTarget ? `${targetSourceLabel}: ` : 'Target: '}
-                {hasRealTarget && unifiedGauge.targetValue !== null ? (
-                  <strong
-                    className={`font-mono ${
-                      isPackBenchmark ? 'text-[var(--text-secondary)]' : 'text-[var(--text-primary)]'
-                    }`}
-                  >
-                    {fmtCompact(unifiedGauge.targetValue)}
-                  </strong>
-                ) : onSetTargetRequest ? (
-                  <button
-                    type="button"
-                    data-testid="gauge-set-target-btn"
-                    onClick={onSetTargetRequest}
-                    className="font-medium text-[var(--accent)] hover:underline cursor-pointer"
-                  >
-                    Set a target
-                  </button>
-                ) : (
-                  <span className="text-[var(--text-secondary)]">Not set</span>
+                {hasRealTarget && (
+                  <path
+                    d="M 16 80 A 64 64 0 0 1 144 80"
+                    fill="none"
+                    stroke={statusColor}
+                    strokeWidth="14"
+                    strokeLinecap="round"
+                    strokeDasharray={`${Math.min(201, (attainmentPct / 100) * 201)} 201`}
+                  />
                 )}
-              </div>
-              {statusText && (
+                <circle cx="80" cy="80" r="4" fill="var(--text-primary)" />
+                <text
+                  x="80"
+                  y="64"
+                  textAnchor="middle"
+                  fill="var(--text-primary)"
+                  fontSize="14"
+                  fontWeight="700"
+                >
+                  {fmtCompact(currentTotal)}
+                </text>
+              </svg>
+              <div className="text-xs space-y-1.5 flex-1 min-w-[140px]">
+                <div className="text-[var(--text-secondary)]">
+                  Actual:{' '}
+                  <strong className="text-[var(--text-primary)] font-mono tabular-nums">
+                    {fmtCompact(currentTotal)}
+                  </strong>
+                </div>
+                <div
+                  className="text-[var(--text-secondary)] flex flex-wrap items-center gap-1.5"
+                  title={packBenchmarkTooltip}
+                >
+                  <span>{hasRealTarget ? `${targetSourceLabel}:` : 'Target:'}</span>
+                  {hasRealTarget && unifiedGauge.targetValue !== null ? (
+                    <>
+                      <strong
+                        className={`font-mono tabular-nums ${
+                          isPackBenchmark
+                            ? 'text-[var(--text-secondary)]'
+                            : 'text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {fmtCompact(unifiedGauge.targetValue)}
+                      </strong>
+                      <button
+                        type="button"
+                        data-testid="gauge-set-target-btn"
+                        onClick={handleOpenTargetEditor}
+                        className="text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                      >
+                        Edit
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="gauge-set-target-btn"
+                      onClick={handleOpenTargetEditor}
+                      className="font-semibold text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      Set target
+                    </button>
+                  )}
+                </div>
                 <div className="text-[var(--text-secondary)]">
                   Status:{' '}
                   <strong style={{ color: statusColor }} data-testid="gauge-status-label">
                     {statusText}
                   </strong>
                 </div>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-2.5 py-1">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-2xl font-bold font-mono tabular-nums text-[var(--text-primary)]">
-                {fmtCompact(currentTotal)}
-              </span>
-              {hasRealTarget && unifiedGauge.targetValue !== null ? (
-                <span
-                  className={`text-xs text-[var(--text-secondary)] ${
-                    isPackBenchmark ? 'opacity-80' : ''
-                  }`}
-                  title={packBenchmarkTooltip}
-                >
-                  {targetSourceLabel}:{' '}
-                  <strong
-                    className={`font-mono tabular-nums ${
-                      isPackBenchmark ? 'text-[var(--text-secondary)]' : 'text-[var(--text-primary)]'
-                    }`}
-                  >
-                    {fmtCompact(unifiedGauge.targetValue)}
-                  </strong>
-                </span>
-              ) : (
-                <span className="text-xs text-[var(--text-secondary)]">No target set</span>
-              )}
-            </div>
-            {hasRealTarget && (
-              <div className="space-y-1">
-                {/* True Bullet Chart: qualitative threshold bands + actual bar + vertical target marker */}
-                <div className="relative h-7 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)] overflow-hidden border border-[var(--border-subtle)]">
-                  <div className="absolute inset-y-0 left-0 w-[60%] bg-[var(--danger)]/15" />
-                  <div className="absolute inset-y-0 left-[60%] w-[25%] bg-[var(--warning)]/15" />
-                  <div className="absolute inset-y-0 left-[85%] right-0 bg-[var(--success)]/15" />
-                  <div
-                    className="absolute top-1.5 bottom-1.5 left-0 rounded-r transition-all"
-                    style={{
-                      width: `${Math.min(100, (attainmentPct / 120) * 100)}%`,
-                      background: statusColor,
-                    }}
-                  />
-                  {/* Target marker line at 100% of target (= 83.3% of 120% scale) */}
-                  <div
-                    className="absolute top-0.5 bottom-0.5 w-0.5 bg-[var(--text-primary)]"
-                    style={{ left: '83.3%' }}
-                    title={`Target: ${fmtCompact(unifiedGauge.targetValue || 0)}`}
-                  />
-                </div>
-                <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-[var(--text-muted)]">
-                  <span>0%</span>
-                  <span>60%</span>
-                  <span>Target (100%)</span>
-                  <span>120%</span>
-                </div>
               </div>
-            )}
-          </div>
-        )}
-      </div>
+            </div>
+          ) : (
+            <div className="space-y-2 py-0.5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <span className="text-2xl font-bold font-mono tabular-nums text-[var(--text-primary)]">
+                  {fmtCompact(currentTotal)}
+                </span>
+                {hasRealTarget && unifiedGauge.targetValue !== null ? (
+                  <span
+                    className="text-xs text-[var(--text-secondary)] inline-flex items-center gap-1.5"
+                    title={packBenchmarkTooltip}
+                  >
+                    <span>
+                      {targetSourceLabel}:{' '}
+                      <strong
+                        className={`font-mono tabular-nums ${
+                          isPackBenchmark
+                            ? 'text-[var(--text-secondary)]'
+                            : 'text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {fmtCompact(unifiedGauge.targetValue)}
+                      </strong>
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="gauge-set-target-btn"
+                      onClick={handleOpenTargetEditor}
+                      className="text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      Edit
+                    </button>
+                  </span>
+                ) : (
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="text-[var(--text-secondary)]" data-testid="gauge-status-label">
+                      No target
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="gauge-set-target-btn"
+                      onClick={handleOpenTargetEditor}
+                      className="font-semibold text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      Set target
+                    </button>
+                  </div>
+                )}
+              </div>
+              {hasRealTarget && (
+                <div className="space-y-1">
+                  {/* True Bullet Chart: qualitative threshold bands + actual bar + vertical target marker */}
+                  <div className="relative h-6 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)] overflow-hidden border border-[var(--border-subtle)]">
+                    <div className="absolute inset-y-0 left-0 w-[60%] bg-[var(--danger)]/15" />
+                    <div className="absolute inset-y-0 left-[60%] w-[25%] bg-[var(--warning)]/15" />
+                    <div className="absolute inset-y-0 left-[85%] right-0 bg-[var(--success)]/15" />
+                    <div
+                      className="absolute top-1.5 bottom-1.5 left-0 rounded-r transition-all"
+                      style={{
+                        width: `${Math.min(100, (attainmentPct / 120) * 100)}%`,
+                        background: statusColor,
+                      }}
+                    />
+                    {/* Target marker line at 100% of target (= 83.3% of 120% scale) */}
+                    <div
+                      className="absolute top-0.5 bottom-0.5 w-0.5 bg-[var(--text-primary)]"
+                      style={{ left: '83.3%' }}
+                      title={`Target: ${fmtCompact(unifiedGauge.targetValue || 0)}`}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-[var(--text-muted)]">
+                    <span>0%</span>
+                    <span>60%</span>
+                    <span>Target (100%)</span>
+                    <span>120%</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Built-in inline target editor so "Set target" works everywhere */}
+          {isEditingTarget && (
+            <form
+              onSubmit={handleSaveInlineTarget}
+              className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--border-subtle)] text-xs"
+              data-testid="gauge-inline-target-form"
+            >
+              <label htmlFor={`target-input-${metricCol}`} className="text-[var(--text-secondary)]">
+                Target value:
+              </label>
+              <input
+                id={`target-input-${metricCol}`}
+                type="number"
+                step="any"
+                min="1"
+                value={targetDraft}
+                onChange={(e) => setTargetDraft(e.target.value)}
+                data-testid="gauge-target-input"
+                className="w-28 px-2.5 py-1 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-primary)] font-mono tabular-nums"
+              />
+              <button
+                type="submit"
+                data-testid="gauge-target-save-btn"
+                className="px-3 py-1 rounded-[var(--radius-pill)] bg-[var(--accent)] text-[var(--text-on-accent)] font-semibold cursor-pointer"
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsEditingTarget(false)}
+                className="px-2.5 py-1 rounded-[var(--radius-pill)] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] cursor-pointer"
+              >
+                Cancel
+              </button>
+            </form>
+          )}
+        </div>
+      </VisualActionMenu>
     );
   }
 
@@ -1683,20 +1927,25 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
                   const barW = Math.min(100, Math.max(4, (d.displayValue / maxRowVal) * 100));
                   const isExpanded = Boolean(expandedMatrixRows[d.category]);
                   const isAboveAvg = d.displayValue >= analyticsStats.mean;
-                  const sparkSeries =
-                    d.rawValues.length >= 2
-                      ? d.rawValues.slice(-8)
-                      : [d.displayValue * 0.85, d.displayValue];
-                  const spMin = Math.min(...sparkSeries);
-                  const spMax = Math.max(...sparkSeries);
-                  const spSpan = Math.max(1e-6, spMax - spMin);
-                  const sparkPath = sparkSeries
-                    .map((v, si) => {
-                      const sx = (si / Math.max(1, sparkSeries.length - 1)) * 52 + 2;
-                      const sy = 16 - ((v - spMin) / spSpan) * 12;
-                      return `${si === 0 ? 'M' : 'L'} ${sx.toFixed(1)} ${sy.toFixed(1)}`;
-                    })
-                    .join(' ');
+                  const sparkSeries = computeRealSparklineSeries(
+                    rows,
+                    categoryCol,
+                    d.category,
+                    metricCol
+                  );
+                  let sparkPath: string | null = null;
+                  if (sparkSeries && sparkSeries.length >= 3) {
+                    const spMin = Math.min(...sparkSeries);
+                    const spMax = Math.max(...sparkSeries);
+                    const spSpan = Math.max(1e-6, spMax - spMin);
+                    sparkPath = sparkSeries
+                      .map((v, si) => {
+                        const sx = (si / Math.max(1, sparkSeries.length - 1)) * 52 + 2;
+                        const sy = 16 - ((v - spMin) / spSpan) * 12;
+                        return `${si === 0 ? 'M' : 'L'} ${sx.toFixed(1)} ${sy.toFixed(1)}`;
+                      })
+                      .join(' ');
+                  }
 
                   return (
                     <React.Fragment key={d.category}>
@@ -1738,21 +1987,31 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
                           </div>
                         </td>
                         <td className="py-2 px-3 text-center">
-                          <svg
-                            viewBox="0 0 56 18"
-                            className="w-14 h-4 inline-block"
-                            aria-label={`Sparkline for ${d.category}`}
-                            data-testid="table-inline-sparkline"
-                          >
-                            <path
-                              d={sparkPath}
-                              fill="none"
-                              stroke={isAboveAvg ? 'var(--chart-1)' : 'var(--chart-4)'}
-                              strokeWidth={1.6}
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                            />
-                          </svg>
+                          {sparkPath ? (
+                            <svg
+                              viewBox="0 0 56 18"
+                              className="w-14 h-4 inline-block"
+                              aria-label={`Sparkline for ${d.category}`}
+                              data-testid="table-inline-sparkline"
+                            >
+                              <path
+                                d={sparkPath}
+                                fill="none"
+                                stroke={isAboveAvg ? 'var(--chart-1)' : 'var(--chart-4)'}
+                                strokeWidth={1.6}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            </svg>
+                          ) : (
+                            <span
+                              className="text-[var(--text-muted)] font-mono"
+                              data-testid="table-sparkline-dash"
+                              title="Requires at least 3 dated records for a real trend sparkline"
+                            >
+                              -
+                            </span>
+                          )}
                         </td>
                         <td className="py-2 px-3 text-right font-mono tabular-nums text-[var(--text-secondary)]">
                           {pct.toFixed(1)}%
@@ -1842,10 +2101,10 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
 
   const svgW = 660;
   const svgH = 264;
-  const padL = useHorizontalBar ? 140 : 54;
-  const padR = visualType === 'combo' ? 54 : 26;
-  const padT = 26;
-  const padB = 42;
+  const padL = useHorizontalBar ? 140 : 60;
+  const padR = visualType === 'combo' ? 62 : 26;
+  const padT = 30;
+  const padB = 46;
   const plotW = svgW - padL - padR;
   const plotH = svgH - padT - padB;
   const maxSecondaryVal = Math.max(
@@ -1886,28 +2145,31 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
       className="h-full"
     >
     <div
-      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 pr-11 flex flex-col justify-between gap-3 relative h-full"
+      className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 pr-11 flex flex-col justify-between gap-3 relative h-full"
       data-testid={`chart-studio-visual-${visualType}`}
     >
       {/* Header & Optional Visual Calc / Analytics Pane Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <h3
-            className="text-sm font-semibold text-[var(--text-primary)] break-words"
+            className="text-sm font-semibold text-[var(--text-primary)] line-clamp-2 leading-snug"
             title={chartTitleTooltip}
           >
             {chartTitleText}
           </h3>
           {visualType === 'combo' && (
-            <div className="flex flex-wrap items-center gap-3 mt-0.5 text-[11px] text-[var(--text-secondary)]">
-              <span className="inline-flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-3 mt-1 text-[11px] text-[var(--text-secondary)]">
+              <span className="inline-flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-xs inline-block bg-[var(--chart-1)]" />
                 <span>{humanizeColumnLabel(metricCol, 'sentence')} (left axis)</span>
               </span>
-              <span className="inline-flex items-center gap-1">
+              <span className="inline-flex items-center gap-1.5">
                 <span className="w-3 h-0.5 inline-block bg-[var(--chart-2)]" />
                 <span>
-                  {humanizeColumnLabel(secondaryMetricCol || metricCol, 'sentence')} (right axis)
+                  {secondaryMetricCol
+                    ? humanizeColumnLabel(secondaryMetricCol, 'sentence')
+                    : 'Record count'}{' '}
+                  (right axis)
                 </span>
               </span>
             </div>
@@ -2282,6 +2544,7 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
                       textAnchor="end"
                       fill="var(--text-secondary)"
                       fontSize={10}
+                      data-testid={visualType === 'combo' ? 'combo-left-y-axis' : undefined}
                     >
                       {fmtCompact(maxPlottedVal * t)}
                     </text>
@@ -2316,9 +2579,8 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
                 />
               )}
 
-              {/* Target / Average Reference Line (Always visible on primary trend/combo/column charts) */}
+              {/* Target / Average Reference Line (suppressed by default on dual-axis combo to avoid label collisions) */}
               {(localAnalytics.showAverage ||
-                visualType === 'combo' ||
                 visualType === 'line' ||
                 visualType === 'area' ||
                 visualType === 'column') && (
@@ -2398,6 +2660,7 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
                         height={Math.max(3, h1)}
                         rx={5}
                         fill={fillGrad}
+                        data-testid={visualType === 'combo' ? 'combo-bar' : undefined}
                         opacity={
                           !selectedCategory || selectedCategory === pt.category
                             ? 0.94
@@ -2500,6 +2763,7 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
                           visualType === 'combo' ? 'var(--chart-2)' : 'var(--chart-1)'
                         }
                         strokeWidth={2.5}
+                        data-testid={visualType === 'combo' ? 'combo-line' : undefined}
                       />
                       {coords.map((c) => (
                         <g key={c.pt.category}>
@@ -2550,8 +2814,8 @@ export const ChartStudioVisual: React.FC<ChartStudioVisualProps> = ({
                   );
                 })()}
 
-              {/* Direct Peak (Max) and Low (Min) Callout Annotations */}
-              {plottedPoints.length >= 2 &&
+              {/* Direct Peak (Max) and Low (Min) Callout Annotations (suppressed on dual-axis combo to avoid bar/line overlap) */}
+              {plottedPoints.length >= 2 && visualType !== 'combo' &&
                 (() => {
                   const colStep = plotW / Math.max(1, plottedPoints.length);
                   let peakIdx = 0;

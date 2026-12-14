@@ -10,14 +10,36 @@
  * Uses semantic CSS tokens only (--bg-*, --text-*, --border-*, --accent, --danger).
  */
 
-import React from 'react';
-import { AlertCircle, ArrowRight, Database, RefreshCw } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertCircle, ArrowRight, Database, MoreHorizontal, RefreshCw } from 'lucide-react';
+export {
+  PageShell,
+  StatCard,
+  SegmentedProgress,
+  StatusPill,
+  FilterPill,
+  SegmentedControl,
+  ListRow,
+  DetailCard,
+  TotalBar,
+  EmptyState,
+  Skeleton,
+  Toast,
+} from '../ui/DesignSystem';
+
+export interface PageAnatomyOverflowAction {
+  id: string;
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+}
 
 export interface PageAnatomyHeaderProps {
   title: string;
   purpose: string;
   primaryAction?: React.ReactNode;
   secondaryActions?: React.ReactNode;
+  overflowActions?: PageAnatomyOverflowAction[];
   kicker?: string;
   className?: string;
   testId?: string;
@@ -28,32 +50,93 @@ export const PageAnatomyHeader: React.FC<PageAnatomyHeaderProps> = ({
   purpose,
   primaryAction,
   secondaryActions,
+  overflowActions,
   kicker,
   className = '',
   testId = 'page-anatomy-header',
 }) => {
+  const [overflowOpen, setOverflowOpen] = useState(false);
+  const overflowRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!overflowOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (overflowRef.current && !overflowRef.current.contains(e.target as Node)) {
+        setOverflowOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOverflowOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [overflowOpen]);
+
   return (
     <header
       data-testid={testId}
       className={`flex flex-wrap items-start justify-between gap-4 pb-3 border-b border-[var(--border-subtle)] ${className}`}
     >
-      <div className="min-w-0 space-y-1">
+      <div className="min-w-0 flex-1 space-y-1">
         {kicker && (
           <p className="text-xs font-medium text-[var(--text-muted)] tracking-normal">
             {kicker}
           </p>
         )}
-        <h1 className="font-heading text-xl sm:text-2xl font-bold text-[var(--text-primary)] tracking-tight leading-snug">
+        <h1
+          className="font-heading text-2xl sm:text-3xl font-light text-[var(--text-primary)] tracking-tight leading-snug line-clamp-2"
+          title={title}
+        >
           {title}
         </h1>
         <p className="text-sm text-[var(--text-secondary)] leading-relaxed max-w-3xl">
           {purpose}
         </p>
       </div>
-      {(primaryAction || secondaryActions) && (
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+      {(primaryAction || secondaryActions || (overflowActions && overflowActions.length > 0)) && (
+        <div className="flex flex-wrap items-center gap-2 shrink-0 max-w-full">
           {secondaryActions}
           {primaryAction}
+          {overflowActions && overflowActions.length > 0 && (
+            <div className="relative" ref={overflowRef}>
+              <button
+                type="button"
+                onClick={() => setOverflowOpen((v) => !v)}
+                aria-label="More actions"
+                aria-expanded={overflowOpen}
+                data-testid="page-header-overflow-btn"
+                className="inline-flex items-center justify-center w-9 h-9 rounded-[var(--radius-pill)] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+              {overflowOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 mt-2 w-48 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-card)] shadow-[var(--shadow-lg)] py-1 z-layer-popover"
+                >
+                  {overflowActions.map((act) => (
+                    <button
+                      key={act.id}
+                      type="button"
+                      role="menuitem"
+                      disabled={act.disabled}
+                      onClick={() => {
+                        setOverflowOpen(false);
+                        act.onClick();
+                      }}
+                      className="w-full text-left px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] disabled:opacity-40 transition-colors cursor-pointer"
+                    >
+                      {act.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </header>

@@ -99,7 +99,7 @@ export const KpiCardEditorModal: React.FC<KpiCardEditorModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fadeIn">
+    <div className="fixed inset-0 z-layer-modal flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fadeIn">
       <div 
         className={`w-full max-w-2xl rounded-2xl border shadow-2xl overflow-hidden flex flex-col max-h-[90vh] ${
           isLight ? 'bg-white border-gray-200 text-primary' : 'bg-card border-subtle text-primary'

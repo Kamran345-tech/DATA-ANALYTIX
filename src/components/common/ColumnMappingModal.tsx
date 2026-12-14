@@ -67,7 +67,7 @@ export const ColumnMappingModal: React.FC<ColumnMappingModalProps> = ({
   const isPackMode = Array.isArray(packRoles) && packRoles.length > 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4">
+    <div className="fixed inset-0 z-layer-modal flex items-center justify-center bg-black/70 backdrop-blur-xs p-4">
       <div
         role="dialog"
         aria-modal="true"

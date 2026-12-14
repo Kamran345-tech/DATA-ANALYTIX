@@ -256,7 +256,7 @@ export const ExecutivePresentationDeck: React.FC = () => {
   };
 
   return (
-    <div className={`fixed inset-0 z-50 flex flex-col font-sans select-none overflow-hidden transition-colors duration-300 ${
+    <div className={`fixed inset-0 z-layer-modal flex flex-col font-sans select-none overflow-hidden transition-colors duration-300 ${
       isLight 
         ? 'bg-elevated text-primary' 
         : 'bg-app text-primary'

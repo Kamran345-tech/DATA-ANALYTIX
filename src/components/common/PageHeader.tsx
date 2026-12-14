@@ -509,7 +509,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
                   <div
                     role="menu"
                     data-testid={`page-secondary-actions-menu-${pageId}`}
-                    className="absolute right-0 mt-2 w-56 rounded-xl bg-card border border-subtle shadow-xl py-1.5 z-40 divide-y divide-[var(--border-subtle)]"
+                    className="absolute right-0 mt-2 w-56 rounded-xl bg-card border border-subtle shadow-xl py-1.5 z-layer-popover divide-y divide-[var(--border-subtle)]"
                   >
                     <div className="py-1">
                       {secondaryActions.map((act, idx) => {

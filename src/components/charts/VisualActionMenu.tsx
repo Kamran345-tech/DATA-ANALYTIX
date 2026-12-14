@@ -12,6 +12,7 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   MoreHorizontal,
   Table2,
@@ -97,20 +98,38 @@ export const VisualActionMenu: React.FC<VisualActionMenuProps> = ({
   testId,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const [menuState, setMenuState] = useState<{ open: boolean; x?: number; y?: number }>({
+  const [menuState, setMenuState] = useState<{ open: boolean; left: number; top: number }>({
     open: false,
+    left: 16,
+    top: 64,
   });
   const [showDataModal, setShowDataModal] = useState(false);
+
+  const clampMenuPos = (clientX: number, clientY: number) => {
+    if (typeof window === 'undefined') return { left: clientX, top: clientY };
+    const menuW = 200;
+    const menuH = 172;
+    const left = Math.max(8, Math.min(window.innerWidth - menuW - 8, clientX));
+    const top = Math.max(8, Math.min(window.innerHeight - menuH - 8, clientY));
+    return { left, top };
+  };
 
   useEffect(() => {
     if (!menuState.open) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuState({ open: false });
+      if (e.key === 'Escape') setMenuState((prev) => ({ ...prev, open: false }));
     };
     const handleClickOutside = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuState({ open: false });
+      const target = e.target as Node;
+      if (
+        menuRef.current &&
+        !menuRef.current.contains(target) &&
+        triggerRef.current &&
+        !triggerRef.current.contains(target)
+      ) {
+        setMenuState((prev) => ({ ...prev, open: false }));
       }
     };
     window.addEventListener('keydown', handleKey);
@@ -132,14 +151,23 @@ export const VisualActionMenu: React.FC<VisualActionMenuProps> = ({
 
   const handleContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
-    const rect = containerRef.current?.getBoundingClientRect();
-    const x = rect ? Math.max(8, Math.min(rect.width - 190, e.clientX - rect.left)) : 12;
-    const y = rect ? Math.max(8, Math.min(rect.height - 160, e.clientY - rect.top)) : 36;
-    setMenuState({ open: true, x, y });
+    const pos = clampMenuPos(e.clientX, e.clientY);
+    setMenuState({ open: true, ...pos });
+  };
+
+  const handleToggleTrigger = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (menuState.open) {
+      setMenuState((prev) => ({ ...prev, open: false }));
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const pos = clampMenuPos(rect.right - 192, rect.bottom + 6);
+    setMenuState({ open: true, ...pos });
   };
 
   const handleExportImage = async () => {
-    setMenuState({ open: false });
+    setMenuState((prev) => ({ ...prev, open: false }));
     const container = containerRef.current;
     if (!container) return;
     const svg = container.querySelector('svg');
@@ -191,7 +219,6 @@ export const VisualActionMenu: React.FC<VisualActionMenuProps> = ({
       return;
     }
 
-    // Fallback for HTML-table/grid visuals: render crisp summary canvas PNG
     const scale = 2;
     const width = 720;
     const rowH = 26;
@@ -221,7 +248,7 @@ export const VisualActionMenu: React.FC<VisualActionMenuProps> = ({
   };
 
   const handleAddToReport = () => {
-    setMenuState({ open: false });
+    setMenuState((prev) => ({ ...prev, open: false }));
     window.dispatchEvent(
       new CustomEvent('dataanalytix:add-visual-to-report', {
         detail: {
@@ -237,7 +264,7 @@ export const VisualActionMenu: React.FC<VisualActionMenuProps> = ({
   };
 
   const handleDrillDown = () => {
-    setMenuState({ open: false });
+    setMenuState((prev) => ({ ...prev, open: false }));
     const topCategory = dataRows[0]?.category;
     if (onDrillDown) {
       onDrillDown(topCategory);
@@ -292,165 +319,165 @@ export const VisualActionMenu: React.FC<VisualActionMenuProps> = ({
 
       {/* Accessible "..." Action Trigger */}
       <button
+        ref={triggerRef}
         type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          setMenuState((prev) => ({ open: !prev.open }));
-        }}
+        onClick={handleToggleTrigger}
         aria-label={`Visual actions for ${title}`}
         aria-haspopup="menu"
         aria-expanded={menuState.open}
         data-testid="visual-action-menu-trigger"
-        className="no-print absolute top-3 right-3 z-20 p-1.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+        className="no-print absolute top-3 right-3 z-layer-base p-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] cursor-pointer"
         title="Visual actions (or right-click)"
       >
         <MoreHorizontal className="w-4 h-4" strokeWidth={1.75} />
       </button>
 
-      {/* Dropdown / Right-Click Action Menu */}
-      {menuState.open && (
-        <div
-          ref={menuRef}
-          role="menu"
-          aria-label={`Actions for ${title}`}
-          data-testid="visual-action-menu"
-          style={
-            menuState.x !== undefined && menuState.y !== undefined
-              ? { left: `${menuState.x}px`, top: `${menuState.y}px` }
-              : { right: '12px', top: '42px' }
-          }
-          className="no-print absolute z-30 w-48 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-card)] shadow-[var(--shadow-popover)] py-1 text-xs"
-        >
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="visual-action-show-data"
-            onClick={() => {
-              setMenuState({ open: false });
-              setShowDataModal(true);
-            }}
-            className="w-full px-3 py-2 text-left flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
-          >
-            <Table2 className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.75} />
-            <span>Show data</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="visual-action-export-image"
-            onClick={handleExportImage}
-            className="w-full px-3 py-2 text-left flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
-          >
-            <Download className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.75} />
-            <span>Export image (PNG)</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="visual-action-add-to-report"
-            onClick={handleAddToReport}
-            className="w-full px-3 py-2 text-left flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
-          >
-            <FilePlus2 className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.75} />
-            <span>Add to report</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="visual-action-drill-down"
-            onClick={handleDrillDown}
-            className="w-full px-3 py-2 text-left flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
-          >
-            <ZoomIn className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.75} />
-            <span>Drill down</span>
-          </button>
-        </div>
-      )}
-
-      {/* Show Data Table Modal */}
-      {showDataModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Underlying data for ${title}`}
-          data-testid="visual-show-data-modal"
-          onClick={() => setShowDataModal(false)}
-        >
+      {/* Portaled Dropdown / Right-Click Action Menu (z-layer-popover) */}
+      {menuState.open &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            className="w-full max-w-2xl max-h-[80vh] flex flex-col rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--bg-card)] shadow-[var(--shadow-popover)] overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
+            ref={menuRef}
+            role="menu"
+            aria-label={`Actions for ${title}`}
+            data-testid="visual-action-menu"
+            style={{ left: `${menuState.left}px`, top: `${menuState.top}px` }}
+            className="no-print fixed z-layer-popover w-48 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-card)] shadow-[var(--shadow-popover)] py-1 text-xs"
           >
-            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
-              <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-[var(--text-primary)] truncate">
-                  {title} — Underlying Data
-                </h3>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  {dataRows.length} aggregated rows • Source columns: {categoryCol}, {metricCol}
-                </p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleDownloadCsv}
-                  data-testid="visual-show-data-csv"
-                  className="px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs font-medium bg-[var(--accent)] text-[var(--text-on-accent)] inline-flex items-center gap-1.5"
-                >
-                  <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  <span>Export CSV</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowDataModal(false)}
-                  aria-label="Close data modal"
-                  data-testid="visual-show-data-close"
-                  className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-card)]"
-                >
-                  <X className="w-4 h-4" strokeWidth={1.75} />
-                </button>
-              </div>
-            </div>
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="visual-action-show-data"
+              onClick={() => {
+                setMenuState((prev) => ({ ...prev, open: false }));
+                setShowDataModal(true);
+              }}
+              className="w-full px-3 py-2 text-left flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
+            >
+              <Table2 className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.75} />
+              <span>Show data</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="visual-action-export-image"
+              onClick={handleExportImage}
+              className="w-full px-3 py-2 text-left flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.75} />
+              <span>Export image (PNG)</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="visual-action-add-to-report"
+              onClick={handleAddToReport}
+              className="w-full px-3 py-2 text-left flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
+            >
+              <FilePlus2 className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.75} />
+              <span>Add to report</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="visual-action-drill-down"
+              onClick={handleDrillDown}
+              className="w-full px-3 py-2 text-left flex items-center gap-2 text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
+            >
+              <ZoomIn className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.75} />
+              <span>Drill down</span>
+            </button>
+          </div>,
+          document.body
+        )}
 
-            <div className="overflow-auto flex-1">
-              <table className="w-full text-left text-xs">
-                <thead className="sticky top-0 bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-b border-[var(--border-subtle)]">
-                  <tr>
-                    <th className="py-2 px-4 font-semibold">{categoryCol}</th>
-                    <th className="py-2 px-4 font-semibold text-right">{metricCol}</th>
-                    {secondaryMetricCol && (
-                      <th className="py-2 px-4 font-semibold text-right">{secondaryMetricCol}</th>
-                    )}
-                    <th className="py-2 px-4 font-semibold text-right">Share</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border-subtle)]">
-                  {dataRows.map((r, i) => (
-                    <tr key={`${r.category}-${i}`} className="hover:bg-[var(--bg-elevated)]/50">
-                      <td className="py-2 px-4 text-[var(--text-primary)] font-medium">
-                        {r.category}
-                      </td>
-                      <td className="py-2 px-4 text-right font-mono tabular-nums text-[var(--text-primary)]">
-                        {r.value.toLocaleString(undefined, { maximumFractionDigits: 2 })}
-                      </td>
+      {/* Portaled Show Data Table Modal (z-layer-modal) */}
+      {showDataModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-layer-modal flex items-center justify-center bg-black/60 p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Underlying data for ${title}`}
+            data-testid="visual-show-data-modal"
+            onClick={() => setShowDataModal(false)}
+          >
+            <div
+              className="w-full max-w-2xl max-h-[80vh] flex flex-col rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--bg-card)] shadow-[var(--shadow-popover)] overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold text-[var(--text-primary)] line-clamp-2" title={title}>
+                    {title} — Underlying data
+                  </h3>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    {dataRows.length} aggregated rows • Source columns: {categoryCol}, {metricCol}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleDownloadCsv}
+                    data-testid="visual-show-data-csv"
+                    className="px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--accent)] text-[var(--text-on-accent)] inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>Export CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowDataModal(false)}
+                    aria-label="Close data modal"
+                    data-testid="visual-show-data-close"
+                    className="p-1.5 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-card)] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" strokeWidth={1.75} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-auto flex-1">
+                <table className="w-full text-left text-xs">
+                  <thead className="sticky top-0 bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-b border-[var(--border-subtle)]">
+                    <tr>
+                      <th className="py-2 px-4 font-semibold">{categoryCol}</th>
+                      <th className="py-2 px-4 font-semibold text-right">{metricCol}</th>
                       {secondaryMetricCol && (
-                        <td className="py-2 px-4 text-right font-mono tabular-nums text-[var(--text-secondary)]">
-                          {(r.secondaryValue ?? 0).toLocaleString(undefined, {
-                            maximumFractionDigits: 2,
-                          })}
-                        </td>
+                        <th className="py-2 px-4 font-semibold text-right">{secondaryMetricCol}</th>
                       )}
-                      <td className="py-2 px-4 text-right font-mono tabular-nums text-[var(--text-secondary)]">
-                        {r.sharePct !== undefined ? `${r.sharePct.toFixed(1)}%` : '—'}
-                      </td>
+                      <th className="py-2 px-4 font-semibold text-right">Share</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)]">
+                    {dataRows.map((r, i) => (
+                      <tr key={`${r.category}-${i}`} className="hover:bg-[var(--bg-elevated)]/50">
+                        <td className="py-2 px-4 text-[var(--text-primary)] font-medium">
+                          {r.category}
+                        </td>
+                        <td className="py-2 px-4 text-right font-mono tabular-nums text-[var(--text-primary)]">
+                          {r.value.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                        </td>
+                        {secondaryMetricCol && (
+                          <td className="py-2 px-4 text-right font-mono tabular-nums text-[var(--text-secondary)]">
+                            {(r.secondaryValue ?? 0).toLocaleString(undefined, {
+                              maximumFractionDigits: 2,
+                            })}
+                          </td>
+                        )}
+                        <td className="py-2 px-4 text-right font-mono tabular-nums text-[var(--text-secondary)]">
+                          {r.sharePct !== undefined ? `${r.sharePct.toFixed(1)}%` : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

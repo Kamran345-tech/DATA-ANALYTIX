@@ -602,34 +602,28 @@ test.describe('Phase 1 & 3: Workflow Sidebar, Shrunk Page Header Stack, Mobile 3
     await page.setViewportSize({ width: 1440, height: 900 });
     await bootstrapWorkspace(page, { theme: 'dark', skipTour: true });
 
-    // 1. Verify Top Bar pill tabs (Overview, Quality, Packs, Reports, Builder) are all visible & non-overlapping with the search box at 1280px and 1440px, and KPI values never truncate
+    // 1. Verify Top Bar pill tabs (Upload, Clean, Analyze, Present, Reports) are all visible & non-overlapping with the search trigger at 1024px, 1280px, and 1440px
     for (const width of [1024, 1280, 1440] as const) {
       await page.setViewportSize({ width, height: 900 });
       await expect(page.getByTestId('topbar-pill-nav')).toBeVisible();
-      for (const tabId of ['overview', 'quality', 'packs', 'reports', 'builder']) {
+      for (const tabId of ['upload', 'clean', 'analyze', 'present', 'reports']) {
         const pill = page.getByTestId(`topbar-tab-${tabId}`);
         await expect(pill).toBeVisible();
         const box = await pill.boundingBox();
         expect(box, `Topbar pill tab ${tabId} must have positive width at ${width}px`).not.toBeNull();
         expect(box!.width).toBeGreaterThan(45);
       }
-      const builderBox = await page.getByTestId('topbar-tab-builder').boundingBox();
-      expect(builderBox).not.toBeNull();
-      if (width < 1400) {
-        const searchIconBox = await page.getByTestId('navbar-search-icon-btn').boundingBox();
-        expect(searchIconBox).not.toBeNull();
-        expect(
-          builderBox!.x + builderBox!.width,
-          `At ${width}px, Builder pill tab right edge must be strictly left of Search icon button`
-        ).toBeLessThanOrEqual(searchIconBox!.x);
-      } else {
-        const searchBox = await page.getByTestId('navbar-search-box').boundingBox();
-        expect(searchBox).not.toBeNull();
-        expect(
-          builderBox!.x + builderBox!.width,
-          `At ${width}px, Builder pill tab right edge must be strictly left of Search box left edge`
-        ).toBeLessThanOrEqual(searchBox!.x);
-      }
+      const rightmostTabBox = await page.getByTestId('topbar-tab-reports').boundingBox();
+      expect(rightmostTabBox).not.toBeNull();
+      const searchTrigger = page.getByTestId('navbar-search-icon-btn');
+      const searchBox = (await searchTrigger.isVisible().catch(() => false))
+        ? await searchTrigger.boundingBox()
+        : await page.getByTestId('navbar-search-box').boundingBox();
+      expect(searchBox).not.toBeNull();
+      expect(
+        rightmostTabBox!.x + rightmostTabBox!.width,
+        `At ${width}px, Reports pill tab right edge must be strictly left of Search trigger`
+      ).toBeLessThanOrEqual(searchBox!.x);
     }
 
     // Verify Section 2 Dashboard Look elements on Executive Dashboard + Top 5 human label fits in 1-2 lines at 1440px

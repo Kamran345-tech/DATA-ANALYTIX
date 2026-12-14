@@ -816,7 +816,7 @@ export const AnalyticsPacksView: React.FC = () => {
       {!flags.premiumUX && !showCatalogGrid && (
         <div
           data-testid="pack-sticky-switch-bar"
-          className="sticky top-0 z-30 backdrop-blur-md bg-card border border-subtle rounded-2xl p-2.5 shadow-card flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5"
+          className="sticky top-0 z-layer-sticky-bar backdrop-blur-md bg-card border border-subtle rounded-2xl p-2.5 shadow-card flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5"
         >
           <button
             type="button"

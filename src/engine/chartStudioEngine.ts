@@ -1618,6 +1618,17 @@ export function recommendVisualForColumns(
 
   if (cats.length === 1 && nums.length >= 1) {
     const distinct = cats[0].distinctCount ?? 6;
+    if (isStageColumnName(cats[0].name) && distinct >= 2 && distinct <= 10) {
+      return {
+        visualType: 'funnel',
+        label: 'Stage Conversion Funnel',
+        reason: `"${cats[0].name}" represents sequential stages — a funnel shows step-to-step conversion cleanly.`,
+        alternatives: [
+          { visualType: 'bar', label: 'Horizontal Bar' },
+          { visualType: 'waterfall', label: 'Waterfall Bridge' },
+        ],
+      };
+    }
     if (distinct >= 6) {
       return {
         visualType: 'pareto',
@@ -1650,4 +1661,254 @@ export function recommendVisualForColumns(
     ],
   };
 }
+
+/* ============================================================================
+ * PART 0: STRICT DATA-TRUTH HELPERS (Real Sparklines, Funnel Guard, Waterfall Bridge)
+ * ============================================================================ */
+
+const STAGE_COL_NAME_RE = /(stage|funnel|pipeline|step|phase|milestone|conversion|lifecycle|journey)/i;
+const STAGE_VALUE_RE =
+  /(visit|impress|click|lead|mql|sql|prospect|qualif|discover|demo|proposal|quote|negotiat|trial|signup|sign[\s_-]?up|onboard|cart|checkout|purchas|closed|won|paid|activat|retain|churn)/i;
+
+function isStageColumnName(colName: string): boolean {
+  return STAGE_COL_NAME_RE.test(String(colName || ''));
+}
+
+export interface FunnelStageCheck {
+  isStageColumn: boolean;
+  matchedStageValues: number;
+  reason: string;
+}
+
+/**
+ * Checks whether a category column represents real sequential funnel stages.
+ * Plain categories (region, category, product, customer, department) return isStageColumn: false.
+ */
+export function detectFunnelStageColumn(
+  rows: Record<string, any>[],
+  categoryCol: string
+): FunnelStageCheck {
+  if (!categoryCol || !rows || rows.length === 0) {
+    return {
+      isStageColumn: false,
+      matchedStageValues: 0,
+      reason: 'Select a stage or pipeline column to build a conversion funnel.',
+    };
+  }
+
+  const distinctVals = Array.from(
+    new Set(
+      rows
+        .map((r) => String(r[categoryCol] ?? '').trim())
+        .filter((v) => v.length > 0)
+    )
+  );
+
+  const matchedStageValues = distinctVals.filter((v) => STAGE_VALUE_RE.test(v)).length;
+  const nameMatches = isStageColumnName(categoryCol);
+
+  if ((nameMatches && distinctVals.length >= 2) || matchedStageValues >= 2) {
+    return {
+      isStageColumn: true,
+      matchedStageValues,
+      reason: `Detected ${distinctVals.length} sequential stages in "${categoryCol}".`,
+    };
+  }
+
+  return {
+    isStageColumn: false,
+    matchedStageValues,
+    reason: `"${categoryCol}" is a general category rather than ordered funnel stages. Switch to a Horizontal Bar chart for accurate comparison.`,
+  };
+}
+
+/**
+ * Computes a real chronological sparkline series for a category row using ONLY real dates
+ * present in the dataset. Never fabricates points; returns null when no date column exists
+ * or when fewer than 3 chronological points are present.
+ */
+export function computeRealSparklineSeries(
+  rows: Record<string, any>[],
+  categoryCol: string,
+  categoryVal: string,
+  metricCol: string,
+  explicitDateCol?: string,
+  maxPoints = 12
+): number[] | null {
+  if (!rows || rows.length < 3 || !categoryCol || !metricCol) return null;
+
+  const sampleKeys = Object.keys(rows[0] || {});
+  const dateCol =
+    (explicitDateCol && sampleKeys.includes(explicitDateCol) ? explicitDateCol : null) ||
+    sampleKeys.find(
+      (k) =>
+        k !== categoryCol &&
+        k !== metricCol &&
+        /date|month|period|quarter|year|week|day|timestamp|time/i.test(k)
+    ) ||
+    sampleKeys.find((k) => {
+      if (k === categoryCol || k === metricCol) return false;
+      let validDates = 0;
+      const checkRows = rows.slice(0, 12);
+      for (const r of checkRows) {
+        const s = String(r[k] ?? '').trim();
+        if (/^\d{4}[-/]\d{1,2}([-/]\d{1,2})?/.test(s) && !Number.isNaN(Date.parse(s))) {
+          validDates += 1;
+        }
+      }
+      return validDates >= Math.max(3, Math.ceil(checkRows.length * 0.6));
+    }) ||
+    null;
+
+  if (!dateCol) return null;
+
+  const bucketSums = new Map<string, { sortKey: number; total: number }>();
+  for (const r of rows) {
+    const cat = String(r[categoryCol] ?? 'Uncategorized').trim() || 'Uncategorized';
+    if (cat !== categoryVal) continue;
+    const rawDate = String(r[dateCol] ?? '').trim();
+    const val = parseCleanNumber(r[metricCol]);
+    if (!rawDate || val === null) continue;
+
+    const ms = Date.parse(rawDate);
+    const sortKey = Number.isFinite(ms) ? ms : Number.NaN;
+    const existing = bucketSums.get(rawDate);
+    if (existing) {
+      existing.total += val;
+    } else {
+      bucketSums.set(rawDate, { sortKey, total: val });
+    }
+  }
+
+  if (bucketSums.size < 3) return null;
+
+  const sorted = Array.from(bucketSums.entries())
+    .sort((a, b) => {
+      if (Number.isFinite(a[1].sortKey) && Number.isFinite(b[1].sortKey)) {
+        return a[1].sortKey - b[1].sortKey;
+      }
+      return a[0].localeCompare(b[0]);
+    })
+    .slice(-maxPoints);
+
+  return sorted.map(([, entry]) => Number(entry.total.toFixed(4)));
+}
+
+export interface WaterfallBridgeStep {
+  label: string;
+  delta: number;
+  from: number;
+  to: number;
+  kind: 'start' | 'positive' | 'negative' | 'total';
+  count?: number;
+}
+
+export interface WaterfallBridgeResult {
+  start: number;
+  end: number;
+  contributionsSum: number;
+  steps: WaterfallBridgeStep[];
+  invariantHolds: boolean;
+}
+
+/**
+ * Computes a mathematically exact waterfall bridge where:
+ *   start + sum(contributions) === end
+ * Supports both signed-variance inputs (mix of positive & negative deltas) and
+ * non-negative additive segment inputs (first segment = Start, remaining = positive contributions, final = Total).
+ */
+export function computeWaterfallBridge(
+  items: Array<{ label: string; value: number; count?: number }>
+): WaterfallBridgeResult {
+  const clean = items
+    .map((item) => ({
+      label: item.label,
+      value: Number.isFinite(item.value) ? item.value : 0,
+      count: item.count,
+    }))
+    .slice(0, 8);
+
+  if (clean.length === 0) {
+    return { start: 0, end: 0, contributionsSum: 0, steps: [], invariantHolds: true };
+  }
+
+  const hasNegative = clean.some((i) => i.value < 0);
+  const steps: WaterfallBridgeStep[] = [];
+  let start = 0;
+  let running = 0;
+  let contributionsSum = 0;
+
+  if (hasNegative) {
+    // True signed-variance bridge: Start (0) -> signed contributions -> Net Total
+    start = 0;
+    running = 0;
+    for (const item of clean) {
+      const from = running;
+      const to = running + item.value;
+      contributionsSum += item.value;
+      steps.push({
+        label: item.label,
+        delta: item.value,
+        from,
+        to,
+        kind: item.value >= 0 ? 'positive' : 'negative',
+        count: item.count,
+      });
+      running = to;
+    }
+    steps.push({
+      label: 'End total',
+      delta: running,
+      from: 0,
+      to: running,
+      kind: 'total',
+    });
+  } else {
+    // Additive segment bridge: Start (first segment) + remaining segments = End total
+    start = clean[0].value;
+    running = start;
+    steps.push({
+      label: clean[0].label,
+      delta: start,
+      from: 0,
+      to: start,
+      kind: 'start',
+      count: clean[0].count,
+    });
+    for (let i = 1; i < clean.length; i++) {
+      const item = clean[i];
+      const from = running;
+      const to = running + item.value;
+      contributionsSum += item.value;
+      steps.push({
+        label: item.label,
+        delta: item.value,
+        from,
+        to,
+        kind: item.value >= 0 ? 'positive' : 'negative',
+        count: item.count,
+      });
+      running = to;
+    }
+    steps.push({
+      label: 'End total',
+      delta: running,
+      from: 0,
+      to: running,
+      kind: 'total',
+    });
+  }
+
+  const end = running;
+  const invariantHolds = Math.abs(start + contributionsSum - end) < 1e-6;
+
+  return {
+    start,
+    end,
+    contributionsSum,
+    steps,
+    invariantHolds,
+  };
+}
+
 

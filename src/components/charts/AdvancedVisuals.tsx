@@ -944,37 +944,84 @@ export const HeatmapMatrixVisual: React.FC<{
       ? `Calendar heatmap: ${humanizeColumnLabel(metricCol, 'lower')}`
       : `Time-of-week heatmap: ${humanizeColumnLabel(metricCol, 'lower')}`);
 
+  const getCorrelationCellStyle = (rVal: number, isDiagonal: boolean): React.CSSProperties => {
+    if (isDiagonal) {
+      return {
+        backgroundColor: 'var(--bg-elevated)',
+        color: 'var(--text-secondary)',
+      };
+    }
+    const absR = Math.min(1, Math.abs(rVal));
+    const baseToken = rVal >= 0 ? 'var(--chart-1)' : 'var(--danger)';
+    if (absR >= 0.65) {
+      const mixPct = Math.round(78 + absR * 22);
+      return {
+        backgroundColor: `color-mix(in srgb, ${baseToken} ${mixPct}%, var(--bg-card))`,
+        color: 'var(--text-on-accent)',
+      };
+    }
+    const tintPct = Math.round(10 + absR * 32);
+    return {
+      backgroundColor: `color-mix(in srgb, ${baseToken} ${tintPct}%, var(--bg-card))`,
+      color: 'var(--text-primary)',
+    };
+  };
+
+  const getIntensityCellStyle = (
+    ratio: number,
+    token: 'var(--chart-1)' | 'var(--chart-2)'
+  ): React.CSSProperties => {
+    const clamped = Math.max(0, Math.min(1, ratio));
+    if (clamped >= 0.65) {
+      const mixPct = Math.round(76 + clamped * 24);
+      return {
+        backgroundColor: `color-mix(in srgb, ${token} ${mixPct}%, var(--bg-card))`,
+        color: 'var(--text-on-accent)',
+      };
+    }
+    const tintPct = Math.round(10 + clamped * 32);
+    return {
+      backgroundColor: `color-mix(in srgb, ${token} ${tintPct}%, var(--bg-card))`,
+      color: 'var(--text-primary)',
+    };
+  };
+
   return (
     <div
-      className="rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 pr-11 flex flex-col gap-3 h-full"
+      className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 pr-11 flex flex-col gap-3 h-full"
       data-testid={`visual-heatmap_${mode}`}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h3 className="text-sm font-semibold text-[var(--text-primary)]">{resolvedTitle}</h3>
+        <div className="min-w-0">
+          <h3
+            className="text-sm font-semibold text-[var(--text-primary)] line-clamp-2 leading-snug"
+            title={resolvedTitle}
+          >
+            {resolvedTitle}
+          </h3>
           {mode === 'correlation' && (
-            <p className="text-xs text-[var(--text-secondary)]" data-testid="correlation-disclaimer">
-              Pearson r across numeric metrics •{' '}
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5" data-testid="correlation-disclaimer">
+              Pearson r across numeric metrics ·{' '}
               <strong className="text-[var(--text-primary)]">Correlation is not causation</strong>
               {corr.strongestPair
-                ? ` • Strongest: ${corr.strongestPair.colA} & ${corr.strongestPair.colB} (r=${corr.strongestPair.r.toFixed(2)})`
+                ? ` · Strongest: ${humanizeColumnLabel(corr.strongestPair.colA, 'sentence')} & ${humanizeColumnLabel(corr.strongestPair.colB, 'sentence')} (r=${corr.strongestPair.r.toFixed(2)})`
                 : ''}
             </p>
           )}
           {mode === 'cohort' && (
-            <p className="text-xs text-[var(--text-secondary)]">
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
               Retention by first-seen month ({cohort.entityCol || 'entity'} across {cohort.dateCol || 'date'})
             </p>
           )}
           {(mode === 'calendar' || mode === 'time') && (
-            <p className="text-xs text-[var(--text-secondary)]">
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
               Intensity shaded by {humanizeColumnLabel(metricCol, 'lower')} using {dateCol}
             </p>
           )}
         </div>
 
         {/* Heatmap Mode Switcher */}
-        <div className="flex flex-wrap items-center gap-1 text-[11px]" role="tablist" aria-label="Heatmap mode">
+        <div className="flex flex-wrap items-center gap-1 text-[11px] shrink-0" role="tablist" aria-label="Heatmap mode">
           {(
             [
               ['correlation', 'Correlation'],
@@ -990,7 +1037,7 @@ export const HeatmapMatrixVisual: React.FC<{
               aria-selected={mode === m}
               onClick={() => setMode(m)}
               data-testid={`heatmap-mode-${m}`}
-              className={`px-2 py-1 rounded-[var(--radius-sm)] font-medium transition-colors ${
+              className={`px-2.5 py-1 rounded-[var(--radius-pill)] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 mode === m
                   ? 'bg-[var(--accent)] text-[var(--text-on-accent)]'
                   : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)]'
@@ -1009,52 +1056,72 @@ export const HeatmapMatrixVisual: React.FC<{
             Requires at least 2 numeric columns to compute Pearson correlations.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr>
-                  <th className="py-1.5 px-2 text-left text-[var(--text-secondary)] font-medium">Metric</th>
-                  {corr.columns.map((c) => (
-                    <th key={c} className="py-1.5 px-2 text-center text-[var(--text-secondary)] font-medium" title={c}>
-                      {trunc(humanizeColumnLabel(c, 'sentence'), 10)}
+          <div className="space-y-2.5">
+            <div className="overflow-x-auto rounded-[var(--radius-sm)] border border-[var(--border-subtle)]">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)]">
+                    <th className="py-2 px-2.5 text-left text-[var(--text-secondary)] font-medium sticky left-0 bg-[var(--bg-elevated)]">
+                      Metric
                     </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {corr.columns.map((rowCol, rIdx) => (
-                  <tr key={rowCol}>
-                    <td className="py-1.5 px-2 font-medium text-[var(--text-primary)] whitespace-nowrap" title={rowCol}>
-                      {trunc(humanizeColumnLabel(rowCol, 'sentence'), 14)}
-                    </td>
-                    {corr.matrix[rIdx].map((rVal, cIdx) => {
-                      const absR = Math.abs(rVal);
-                      const bgToken =
-                        rIdx === cIdx
-                          ? 'var(--bg-elevated)'
-                          : rVal >= 0
-                          ? 'var(--chart-1)'
-                          : 'var(--danger)';
-                      return (
-                        <td key={`${rowCol}-${corr.columns[cIdx]}`} className="p-0.5 text-center">
+                    {corr.columns.map((c) => (
+                      <th
+                        key={c}
+                        className="py-2 px-2 text-center text-[var(--text-secondary)] font-medium min-w-[60px] whitespace-nowrap"
+                        title={`${humanizeColumnLabel(c, 'sentence')} (${c})`}
+                      >
+                        {trunc(humanizeColumnLabel(c, 'sentence'), 10)}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-subtle)]">
+                  {corr.columns.map((rowCol, rIdx) => (
+                    <tr key={rowCol}>
+                      <td
+                        className="py-1.5 px-2.5 font-medium text-[var(--text-primary)] whitespace-nowrap sticky left-0 bg-[var(--bg-card)]"
+                        title={`${humanizeColumnLabel(rowCol, 'sentence')} (${rowCol})`}
+                      >
+                        {trunc(humanizeColumnLabel(rowCol, 'sentence'), 14)}
+                      </td>
+                      {corr.matrix[rIdx].map((rVal, cIdx) => (
+                        <td key={`${rowCol}-${corr.columns[cIdx]}`} className="p-1 text-center">
                           <div
-                            className="rounded px-1.5 py-1.5 font-mono tabular-nums text-[11px] font-semibold"
-                            style={{
-                              backgroundColor: bgToken,
-                              opacity: rIdx === cIdx ? 0.6 : Math.max(0.18, absR),
-                              color: absR >= 0.55 && rIdx !== cIdx ? 'var(--text-on-accent)' : 'var(--text-primary)',
-                            }}
-                            title={`${rowCol} vs ${corr.columns[cIdx]}: r = ${rVal.toFixed(2)} (n=${corr.sampleCount})`}
+                            className="rounded-[var(--radius-sm)] px-1.5 py-1.5 font-mono tabular-nums text-[11px] font-semibold"
+                            style={getCorrelationCellStyle(rVal, rIdx === cIdx)}
+                            title={`${humanizeColumnLabel(rowCol, 'sentence')} vs ${humanizeColumnLabel(corr.columns[cIdx], 'sentence')}: r = ${rVal.toFixed(2)} (n=${corr.sampleCount})`}
+                            data-testid="correlation-cell"
                           >
                             {rVal.toFixed(2)}
                           </div>
                         </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {/* Diverging Scale Legend (-1.0 to +1.0) */}
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]"
+              data-testid="correlation-legend"
+            >
+              <span className="font-medium">Scale (Pearson r):</span>
+              <div className="flex items-center gap-2 font-mono tabular-nums">
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-3 h-3 rounded-xs inline-block bg-[var(--danger)]" />
+                  <span>-1.0 Inverse</span>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-3 h-3 rounded-xs inline-block bg-[var(--bg-elevated)] border border-[var(--border-subtle)]" />
+                  <span>0.0 Neutral</span>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-3 h-3 rounded-xs inline-block bg-[var(--chart-1)]" />
+                  <span>+1.0 Strong</span>
+                </span>
+              </div>
+            </div>
           </div>
         )
       )}
@@ -1066,42 +1133,38 @@ export const HeatmapMatrixVisual: React.FC<{
             {cohort.insufficientReason || 'Not enough recurring multi-month entities to build a retention matrix.'}
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto rounded-[var(--radius-sm)] border border-[var(--border-subtle)]">
             <table className="w-full text-xs border-collapse">
               <thead>
-                <tr>
-                  <th className="py-1.5 px-2 text-left text-[var(--text-secondary)] font-medium">Cohort</th>
-                  <th className="py-1.5 px-2 text-right text-[var(--text-secondary)] font-medium">Size</th>
+                <tr className="bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)]">
+                  <th className="py-2 px-2.5 text-left text-[var(--text-secondary)] font-medium">Cohort</th>
+                  <th className="py-2 px-2 text-right text-[var(--text-secondary)] font-medium">Size</th>
                   {cohort.periods.map((p) => (
-                    <th key={p} className="py-1.5 px-2 text-center text-[var(--text-secondary)] font-medium">
+                    <th key={p} className="py-2 px-2 text-center text-[var(--text-secondary)] font-medium min-w-[52px]">
                       {p}
                     </th>
                   ))}
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
                 {cohort.cohorts.map((row) => (
                   <tr key={row.cohort}>
-                    <td className="py-1.5 px-2 font-medium text-[var(--text-primary)] whitespace-nowrap">
+                    <td className="py-1.5 px-2.5 font-medium text-[var(--text-primary)] whitespace-nowrap">
                       {row.cohort}
                     </td>
                     <td className="py-1.5 px-2 text-right font-mono tabular-nums text-[var(--text-secondary)]">
                       {row.size}
                     </td>
                     {row.retentionPcts.map((pct, idx) => (
-                      <td key={`${row.cohort}-${idx}`} className="p-0.5 text-center">
+                      <td key={`${row.cohort}-${idx}`} className="p-1 text-center">
                         {pct === null ? (
-                          <div className="rounded px-1.5 py-1.5 bg-[var(--bg-elevated)]/40 text-[var(--text-muted)] text-[11px]">
+                          <div className="rounded-[var(--radius-sm)] px-1.5 py-1.5 bg-[var(--bg-elevated)] text-[var(--text-muted)] text-[11px]">
                             —
                           </div>
                         ) : (
                           <div
-                            className="rounded px-1.5 py-1.5 font-mono tabular-nums text-[11px] font-semibold"
-                            style={{
-                              backgroundColor: 'var(--chart-2)',
-                              opacity: Math.max(0.18, pct / 100),
-                              color: pct >= 55 ? 'var(--text-on-accent)' : 'var(--text-primary)',
-                            }}
+                            className="rounded-[var(--radius-sm)] px-1.5 py-1.5 font-mono tabular-nums text-[11px] font-semibold"
+                            style={getIntensityCellStyle(pct / 100, 'var(--chart-2)')}
                           >
                             {pct}%
                           </div>
@@ -1128,31 +1191,31 @@ export const HeatmapMatrixVisual: React.FC<{
         }
         const span = Math.max(1e-6, grid.max - grid.min);
         return (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto rounded-[var(--radius-sm)] border border-[var(--border-subtle)]">
             <table className="w-full text-xs border-collapse">
               <thead>
-                <tr>
-                  <th className="py-1.5 px-2 text-left text-[var(--text-secondary)] font-medium">
+                <tr className="bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)]">
+                  <th className="py-2 px-2.5 text-left text-[var(--text-secondary)] font-medium">
                     {mode === 'calendar' ? 'Month' : 'Day'}
                   </th>
                   {grid.colLabels.map((cl) => (
-                    <th key={cl} className="py-1.5 px-2 text-center text-[var(--text-secondary)] font-medium">
+                    <th key={cl} className="py-2 px-2 text-center text-[var(--text-secondary)] font-medium min-w-[54px]">
                       {cl}
                     </th>
                   ))}
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
                 {grid.rowLabels.map((rl, rIdx) => (
                   <tr key={rl}>
-                    <td className="py-1.5 px-2 font-medium text-[var(--text-primary)] whitespace-nowrap">
+                    <td className="py-1.5 px-2.5 font-medium text-[var(--text-primary)] whitespace-nowrap">
                       {rl}
                     </td>
                     {grid.values[rIdx].map((val, cIdx) => {
                       if (val === null) {
                         return (
-                          <td key={`${rl}-${cIdx}`} className="p-0.5 text-center">
-                            <div className="rounded px-1.5 py-1.5 bg-[var(--bg-elevated)]/40 text-[var(--text-muted)] text-[11px]">
+                          <td key={`${rl}-${cIdx}`} className="p-1 text-center">
+                            <div className="rounded-[var(--radius-sm)] px-1.5 py-1.5 bg-[var(--bg-elevated)] text-[var(--text-muted)] text-[11px]">
                               —
                             </div>
                           </td>
@@ -1160,14 +1223,10 @@ export const HeatmapMatrixVisual: React.FC<{
                       }
                       const intensity = (val - grid.min) / span;
                       return (
-                        <td key={`${rl}-${cIdx}`} className="p-0.5 text-center">
+                        <td key={`${rl}-${cIdx}`} className="p-1 text-center">
                           <div
-                            className="rounded px-1.5 py-1.5 font-mono tabular-nums text-[11px] font-semibold"
-                            style={{
-                              backgroundColor: 'var(--chart-1)',
-                              opacity: Math.max(0.2, intensity),
-                              color: intensity >= 0.55 ? 'var(--text-on-accent)' : 'var(--text-primary)',
-                            }}
+                            className="rounded-[var(--radius-sm)] px-1.5 py-1.5 font-mono tabular-nums text-[11px] font-semibold"
+                            style={getIntensityCellStyle(intensity, 'var(--chart-1)')}
                             title={`${rl} · ${grid.colLabels[cIdx]}: ${fmtCompact(val)}`}
                           >
                             {fmtCompact(val)}

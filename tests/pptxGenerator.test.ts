@@ -355,7 +355,7 @@ describe('Phase 4 & Part A1-A9: 13-Slide 16:9 PPTX Presentation Generator, Overf
 
         if (themeMode === 'light') {
           const slide1Xml = await zip.file('ppt/slides/slide1.xml')!.async('string');
-          expect(slide1Xml).toContain('F8FAFC');
+          expect(slide1Xml).toContain('F6F6F3');
         }
 
         // Verify zero ellipsis ("..." or "…") in any generated slide XML across all 14 packs (dark & light)

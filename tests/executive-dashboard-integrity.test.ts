@@ -11,13 +11,17 @@ import { Z_INDEX_TOKENS, DASHBOARD_THEME_PALETTES } from '../src/config/designTo
 
 describe('Executive Dashboard KPI Card Integrity & View Options Tokens', () => {
   it('defines a single unified z-index scale in designTokens', () => {
+    expect(Z_INDEX_TOKENS['--z-base']).toBe(0);
     expect(Z_INDEX_TOKENS['--z-page']).toBe(0);
+    expect(Z_INDEX_TOKENS['--z-sticky-bar']).toBe(10);
     expect(Z_INDEX_TOKENS['--z-sticky']).toBe(10);
-    expect(Z_INDEX_TOKENS['--z-dropdown']).toBe(20);
+    expect(Z_INDEX_TOKENS['--z-sidebar']).toBe(20);
     expect(Z_INDEX_TOKENS['--z-drawer']).toBe(30);
-    expect(Z_INDEX_TOKENS['--z-modal']).toBe(40);
-    expect(Z_INDEX_TOKENS['--z-toast']).toBe(50);
-    expect(Z_INDEX_TOKENS['--z-tooltip']).toBe(60);
+    expect(Z_INDEX_TOKENS['--z-popover']).toBe(40);
+    expect(Z_INDEX_TOKENS['--z-dropdown']).toBe(40);
+    expect(Z_INDEX_TOKENS['--z-modal']).toBe(50);
+    expect(Z_INDEX_TOKENS['--z-toast']).toBe(60);
+    expect(Z_INDEX_TOKENS['--z-tooltip']).toBe(70);
   });
 
   it('uses neutral palette names with no third-party brand names', () => {

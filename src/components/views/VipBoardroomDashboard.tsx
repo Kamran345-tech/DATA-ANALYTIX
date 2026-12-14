@@ -733,7 +733,7 @@ export const VipBoardroomDashboard: React.FC<VipBoardroomDashboardProps> = ({
       {isPresentationMode && (
         <div
           data-testid="vip-presentation-toolbar"
-          className="sticky top-2 z-50 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)]/95 backdrop-blur-md px-4 py-2.5 shadow-lg"
+          className="sticky top-2 z-layer-sticky-bar flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)]/95 backdrop-blur-md px-4 py-2.5 shadow-lg"
         >
           <div className="flex items-center gap-2 text-xs">
             <Crown className="w-4 h-4 text-[var(--accent)]" />

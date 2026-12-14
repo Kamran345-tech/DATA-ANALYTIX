@@ -86,8 +86,8 @@ test.describe('Chart Studio, Offline Geo Maps, VIP Boardroom Dashboards & 100k-R
 
     await initStudioPage(page, 1440, 900);
 
-    // Click Builder tab in top bar
-    const builderTab = page.getByTestId('topbar-tab-builder');
+    // Click Present (Chart Studio / Builder) tab in top bar
+    const builderTab = page.getByTestId('topbar-tab-present');
     await builderTab.click();
 
     const studioSection = page.getByTestId('chart-studio-builder-section');

@@ -392,7 +392,7 @@ export const FirstRunCoachTour: React.FC = () => {
         data-testid="first-run-coach-tour"
         data-tour-step={currentStep.stepNumber}
         data-spotlight-selector={currentStep.targetSelector}
-        className="fixed inset-x-0 bottom-0 z-40 w-full max-h-[104px] rounded-t-2xl border-t-2 border-accent bg-card text-primary px-3 py-2 shadow-2xl flex flex-col justify-between gap-1"
+        className="fixed inset-x-0 bottom-0 z-layer-popover w-full max-h-[104px] rounded-t-2xl border-t-2 border-accent bg-card text-primary px-3 py-2 shadow-2xl flex flex-col justify-between gap-1"
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
@@ -469,7 +469,7 @@ export const FirstRunCoachTour: React.FC = () => {
         top: `${desktopPos.top}px`,
         width: '244px',
       }}
-      className="fixed z-40 rounded-2xl border border-strong bg-card text-primary p-3 shadow-2xl space-y-2"
+      className="fixed z-layer-popover rounded-2xl border border-strong bg-card text-primary p-3 shadow-2xl space-y-2"
     >
       {/* Desktop directional pointer indicator */}
       <span

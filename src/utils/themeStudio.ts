@@ -73,8 +73,8 @@ export const ACCENT_PRESETS: readonly AccentPresetMeta[] = [
 
 export const DEFAULT_THEME_STUDIO_CONFIG: ThemeStudioConfig = {
   mode: 'dark',
-  accentPreset: 'ocean',
-  customAccentHex: '#14B8A6',
+  accentPreset: 'lime',
+  customAccentHex: '#A3E635',
   glassIntensity: 'medium',
   radius: 'rounded',
   density: 'comfortable',
@@ -370,31 +370,31 @@ export function generateThemeTokens(
 
   const isLight = resolvedMode === 'light';
 
-  // Base surfaces
-  const bgApp = isLight ? '#F8FAFC' : '#0B1120';
-  const bgSidebar = isLight ? '#F1F5F9' : '#0E1629';
-  const bgCard = isLight ? '#FFFFFF' : '#111A2E';
-  const bgCardHover = isLight ? '#F1F5F9' : '#17233D';
-  const bgInput = isLight ? '#F1F5F9' : '#0D1526';
-  const bgElevated = isLight ? '#E2E8F0' : '#17233D';
-  const borderSubtle = isLight ? '#CBD5E1' : '#1E293B';
-  const borderStrong = isLight ? '#64748B' : '#64748B';
-  const textPrimary = isLight ? '#0F172A' : '#E6ECF7';
-  const textSecondary = isLight ? '#334155' : '#B4BFD3';
-  const textMuted = isLight ? '#475569' : '#9AA7BD';
+  // Base surfaces (near-black layered dark / warm-white light)
+  const bgApp = isLight ? '#F6F6F3' : '#0B0C0E';
+  const bgSidebar = isLight ? '#FFFFFF' : '#101215';
+  const bgCard = isLight ? '#FFFFFF' : '#14161A';
+  const bgCardHover = isLight ? '#F0F0EC' : '#1A1D23';
+  const bgInput = isLight ? '#FFFFFF' : '#111317';
+  const bgElevated = isLight ? '#EFEFEA' : '#1B1E24';
+  const borderSubtle = isLight ? '#E2E2DC' : '#24272F';
+  const borderStrong = isLight ? '#666D77' : '#6B7280';
+  const textPrimary = isLight ? '#121417' : '#F4F5F7';
+  const textSecondary = isLight ? '#383E47' : '#B8BDC7';
+  const textMuted = isLight ? '#555C68' : '#969DA9';
 
   // Determine raw accent from preset or custom hex
   const presetObj = ACCENT_PRESETS.find((p) => p.id === config.accentPreset);
   const rawAccentHex =
     config.accentPreset === 'custom'
-      ? normalizeHex(config.customAccentHex, isLight ? '#0F766E' : '#2DD4BF')
+      ? normalizeHex(config.customAccentHex, isLight ? '#3F6212' : '#A3E635')
       : presetObj
       ? isLight
         ? presetObj.lightHex
         : presetObj.darkHex
       : isLight
-      ? '#0F766E'
-      : '#2DD4BF';
+      ? '#3F6212'
+      : '#A3E635';
 
   const {
     accentHex,
@@ -405,28 +405,28 @@ export function generateThemeTokens(
   } = ensureReadableAccent(rawAccentHex, resolvedMode, bgCard, bgApp);
 
   const { r, g, b } = hexToRgb(accentHex);
-  const accentSoft = `rgba(${r}, ${g}, ${b}, ${isLight ? 0.12 : 0.15})`;
+  const accentSoft = `rgba(${r}, ${g}, ${b}, ${isLight ? 0.1 : 0.14})`;
 
   const chartPalette = buildChartPalette(accentHex, resolvedMode, config.accessiblePalette);
   const accent2 = chartPalette[1];
 
   // Glass intensity tokens
   const glassAlphaMap: Record<GlassIntensity, { bg: number; border: number; blur: string }> = {
-    low: { bg: isLight ? 0.94 : 0.88, border: isLight ? 0.16 : 0.12, blur: '12px' },
-    medium: { bg: isLight ? 0.86 : 0.76, border: isLight ? 0.24 : 0.2, blur: '20px' },
-    high: { bg: isLight ? 0.76 : 0.64, border: isLight ? 0.34 : 0.3, blur: '28px' },
+    low: { bg: isLight ? 0.96 : 0.92, border: isLight ? 0.14 : 0.10, blur: '12px' },
+    medium: { bg: isLight ? 0.88 : 0.80, border: isLight ? 0.18 : 0.14, blur: '20px' },
+    high: { bg: isLight ? 0.78 : 0.68, border: isLight ? 0.26 : 0.22, blur: '28px' },
   };
   const gSpec = glassAlphaMap[config.glassIntensity] || glassAlphaMap.medium;
   const glassBg = isLight
     ? `rgba(255, 255, 255, ${gSpec.bg})`
-    : `rgba(15, 23, 42, ${gSpec.bg})`;
+    : `rgba(20, 22, 26, ${gSpec.bg})`;
   const glassBorder = `rgba(${r}, ${g}, ${b}, ${gSpec.border})`;
 
   // Radius tokens
   const radiusMap: Record<RadiusPreset, { card: string; control: string }> = {
-    sharp: { card: '10px', control: '6px' },
-    rounded: { card: '24px', control: '14px' },
-    pill: { card: '32px', control: '9999px' },
+    sharp: { card: '12px', control: '8px' },
+    rounded: { card: '22px', control: '14px' },
+    pill: { card: '28px', control: '9999px' },
   };
   const rSpec = radiusMap[config.radius] || radiusMap.rounded;
 
